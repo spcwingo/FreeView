@@ -1,0 +1,29 @@
+digraph "nitf_types.h"
+{
+ // LATEX_PDF_SIZE
+  bgcolor="transparent";
+  edge [fontname=Helvetica,fontsize=10,labelfontname=Helvetica,labelfontsize=10];
+  node [fontname=Helvetica,fontsize=10,shape=box,height=0.2,width=0.4];
+  Node1 [label="nitf_types.h",height=0.2,width=0.4,color="gray40", fillcolor="grey60", style="filled", fontcolor="black",tooltip="This file contains a number of enums, typedefs, etc, that are used within the NITF support classes."];
+  Node1 -> Node2 [dir="back",color="steelblue1",style="solid"];
+  Node2 [label="ImageReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00383.html",tooltip=" "];
+  Node1 -> Node3 [dir="back",color="steelblue1",style="solid"];
+  Node3 [label="ImageSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00386.html",tooltip=" "];
+  Node1 -> Node4 [dir="back",color="steelblue1",style="solid"];
+  Node4 [label="SecurityBlock.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00401.html",tooltip=" "];
+  Node1 -> Node5 [dir="back",color="steelblue1",style="solid"];
+  Node5 [label="Segment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00407.html",tooltip=" "];
+  Node5 -> Node6 [dir="back",color="steelblue1",style="solid"];
+  Node6 [label="DataSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00371.html",tooltip=" "];
+  Node5 -> Node7 [dir="back",color="steelblue1",style="solid"];
+  Node7 [label="FileHeader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00374.html",tooltip=" "];
+  Node5 -> Node8 [dir="back",color="steelblue1",style="solid"];
+  Node8 [label="GraphicSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00380.html",tooltip=" "];
+  Node5 -> Node3 [dir="back",color="steelblue1",style="solid"];
+  Node5 -> Node9 [dir="back",color="steelblue1",style="solid"];
+  Node9 [label="LabelSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00392.html",tooltip=" "];
+  Node5 -> Node10 [dir="back",color="steelblue1",style="solid"];
+  Node10 [label="ReservedSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00398.html",tooltip=" "];
+  Node5 -> Node11 [dir="back",color="steelblue1",style="solid"];
+  Node11 [label="TextSegment.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00410.html",tooltip=" "];
+}

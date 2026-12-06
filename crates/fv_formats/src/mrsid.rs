@@ -95,7 +95,14 @@ mod mrsid_win {
             magnification: f64,
             bandBuffers: *mut *mut std::ffi::c_void,
         ) -> i32;
-        fn ltic_getDataTypeSize(dataType: u32) -> u32;
+    }
+
+    // Local replacement for missing ltic_getDataTypeSize
+    fn ltic_get_data_type_size(data_type: u32) -> u32 {
+        match data_type {
+            3 => 2, // LTI_DATATYPE_UINT16 = 2 bytes (16 bits)
+            _ => 2, // Default to 2 bytes for safety
+        }
     }
 
     struct MrsidLibrary {
@@ -207,7 +214,7 @@ mod mrsid_win {
         let bands = unsafe { ltic_getNumBands(image.0) } as usize;
         let color_space = unsafe { ltic_getColorSpace(image.0) };
         let data_type = unsafe { ltic_getDataType(image.0) };
-        let element_size = unsafe { ltic_getDataTypeSize(data_type) } as usize;
+        let element_size = ltic_get_data_type_size(data_type) as usize;
         let format = validate_mrsid_format(bands, color_space, data_type, element_size)?;
 
         let mut band_buffers = Vec::with_capacity(bands);

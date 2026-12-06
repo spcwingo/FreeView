@@ -1,0 +1,14 @@
+digraph "TXTPointWriter"
+{
+ // LATEX_PDF_SIZE
+  bgcolor="transparent";
+  edge [fontname=Helvetica,fontsize=10,labelfontname=Helvetica,labelfontsize=10];
+  node [fontname=Helvetica,fontsize=10,shape=box,height=0.2,width=0.4];
+  Node1 [label="TXTPointWriter",height=0.2,width=0.4,color="gray40", fillcolor="grey60", style="filled", fontcolor="black",tooltip="TXTPointWriter writes LiDAR-based Text files."];
+  Node2 -> Node1 [dir="back",color="steelblue1",style="solid"];
+  Node2 [label="SimplePointWriter",height=0.2,width=0.4,color="gray40", fillcolor="white", style="filled",URL="$a00214.html",tooltip="SimplePointWriter handles some of the bookkeeping of writing a file."];
+  Node3 -> Node2 [dir="back",color="steelblue1",style="solid"];
+  Node3 [label="PointWriter",height=0.2,width=0.4,color="gray40", fillcolor="white", style="filled",URL="$a00202.html",tooltip="PointWriter is the base for writing LiDAR files."];
+  Node4 -> Node3 [dir="back",color="steelblue1",style="solid"];
+  Node4 [label="Object",height=0.2,width=0.4,color="gray40", fillcolor="white", style="filled",URL="$a00154.html",tooltip="Object is the base class for implementing reference counting."];
+}

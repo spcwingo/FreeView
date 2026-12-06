@@ -1,0 +1,25 @@
+var a00735 =
+[
+    [ "MrSIDImageReader", "a00735.html#a912965268f4225ef9fc46e6c5cd6c1f3", null ],
+    [ "~MrSIDImageReader", "a00735.html#a04a42fef242ef1be9dc4cd2173c420a3", null ],
+    [ "create", "a00735.html#a04a5d00061ee45fccd4651eb77308a1e", null ],
+    [ "getEncodingCost", "a00735.html#ac2e4c42e5c99de4d72774c1b7c8b9a2e", null ],
+    [ "getManager", "a00735.html#afa505114762a4e4bf7fa2e54a5e84115", null ],
+    [ "getMaxWorkerThreads", "a00735.html#a146d522b6035d2cd8e109f93b62c9327", null ],
+    [ "getMG2ImageReader", "a00735.html#aa0720675fe904777b35c441b15f5943e", null ],
+    [ "getMG3ImageReader", "a00735.html#a954c61cbb12e4b1de9f6ae5f59363f5e", null ],
+    [ "getMG4ImageReader", "a00735.html#acfff6555e1e7a7e7c9144f87a8477832", null ],
+    [ "getModifications", "a00735.html#a0e4b8b54a4873bb847d4d0085f5c8961", null ],
+    [ "getMosaicFilter", "a00735.html#abbfce5282161ca022c1bd92ac746c153", null ],
+    [ "getNumLevels", "a00735.html#a451c58b0146d83c73188d173f3e97abd", null ],
+    [ "initialize", "a00735.html#a6985188cfcbca82b33cd90cc5b3e2024", null ],
+    [ "initialize", "a00735.html#a712bc2475031ea707784de3efde1909d", null ],
+    [ "isLocked", "a00735.html#a0d3094d81e62784e4a44f900947b0023", null ],
+    [ "protectedInit", "a00735.html#af06a8c070550a799cb7c8e963f2b9c8d", null ],
+    [ "setMaxWorkerThreads", "a00735.html#a0b76ddddc7a9adf782cb727b5d58ba50", null ],
+    [ "m_isLocked", "a00735.html#ac3a2d2fe9b20cd13300172ba75cab5a3", null ],
+    [ "m_manager", "a00735.html#a2724eb859791ca47703369a13e28f272", null ],
+    [ "m_mosaicFilter", "a00735.html#a696bbd32e14f3a6c0370455c6a161430", null ],
+    [ "m_mrsidReader", "a00735.html#aec56d9e02a5daa42bc99a499e52b91ce", null ],
+    [ "m_numLevels", "a00735.html#a803ab5ae82a6061271d7e95efd585f9b", null ]
+];

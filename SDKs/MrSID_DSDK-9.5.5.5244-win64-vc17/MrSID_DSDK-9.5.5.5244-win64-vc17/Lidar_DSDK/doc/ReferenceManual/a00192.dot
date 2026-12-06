@@ -1,0 +1,12 @@
+digraph "PointReader"
+{
+ // LATEX_PDF_SIZE
+  bgcolor="transparent";
+  edge [fontname=Helvetica,fontsize=10,labelfontname=Helvetica,labelfontsize=10];
+  node [fontname=Helvetica,fontsize=10,shape=box,height=0.2,width=0.4];
+  Node1 [label="PointReader",height=0.2,width=0.4,color="gray40", fillcolor="grey60", style="filled", fontcolor="black",tooltip="PointReader is the base class for reading LiDAR file formats."];
+  Node2 -> Node1 [dir="back",color="steelblue1",style="solid"];
+  Node2 [label="PointSource",height=0.2,width=0.4,color="gray40", fillcolor="white", style="filled",URL="$a00198.html",tooltip="PointSource is the base class of LiDAR point cloud extraction pipeline."];
+  Node3 -> Node2 [dir="back",color="steelblue1",style="solid"];
+  Node3 [label="Object",height=0.2,width=0.4,color="gray40", fillcolor="white", style="filled",URL="$a00154.html",tooltip="Object is the base class for implementing reference counting."];
+}

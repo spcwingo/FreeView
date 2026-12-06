@@ -1,0 +1,22 @@
+digraph "Metadata.h"
+{
+ // LATEX_PDF_SIZE
+  bgcolor="transparent";
+  edge [fontname=Helvetica,fontsize=10,labelfontname=Helvetica,labelfontsize=10];
+  node [fontname=Helvetica,fontsize=10,shape=box,height=0.2,width=0.4];
+  Node1 [label="Metadata.h",height=0.2,width=0.4,color="gray40", fillcolor="grey60", style="filled", fontcolor="black",tooltip=" "];
+  Node1 -> Node2 [dir="back",color="steelblue1",style="solid"];
+  Node2 [label="PointSource.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00080.html",tooltip=" "];
+  Node2 -> Node3 [dir="back",color="steelblue1",style="solid"];
+  Node3 [label="PointReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00077.html",tooltip=" "];
+  Node3 -> Node4 [dir="back",color="steelblue1",style="solid"];
+  Node4 [label="MG4PointReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00062.html",tooltip=" "];
+  Node3 -> Node5 [dir="back",color="steelblue1",style="solid"];
+  Node5 [label="TXTPointReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00095.html",tooltip=" "];
+  Node2 -> Node6 [dir="back",color="steelblue1",style="solid"];
+  Node6 [label="PointWriter.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00083.html",tooltip=" "];
+  Node6 -> Node7 [dir="back",color="steelblue1",style="solid"];
+  Node7 [label="SimplePointWriter.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00089.html",tooltip=" "];
+  Node7 -> Node8 [dir="back",color="steelblue1",style="solid"];
+  Node8 [label="TXTPointWriter.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00098.html",tooltip=" "];
+}

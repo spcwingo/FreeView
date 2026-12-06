@@ -1,0 +1,50 @@
+digraph "MrSIDImageReader.h"
+{
+ // LATEX_PDF_SIZE
+  bgcolor="transparent";
+  edge [fontname=Helvetica,fontsize=10,labelfontname=Helvetica,labelfontsize=10];
+  node [fontname=Helvetica,fontsize=10,shape=box,height=0.2,width=0.4];
+  Node1 [label="MrSIDImageReader.h",height=0.2,width=0.4,color="gray40", fillcolor="grey60", style="filled", fontcolor="black",tooltip=" "];
+  Node1 -> Node2 [color="steelblue1",style="solid"];
+  Node2 [label="MrSIDImageReaderBase.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00353.html",tooltip=" "];
+  Node2 -> Node3 [color="steelblue1",style="solid"];
+  Node3 [label="lti_types.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00257.html",tooltip="This file contains a number of enums, typedefs, etc, that are used throughout the MrSID SDK."];
+  Node3 -> Node4 [color="steelblue1",style="solid"];
+  Node4 [label="lt_base.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00275.html",tooltip="Include file for all LizardTech sources."];
+  Node4 -> Node5 [color="steelblue1",style="solid"];
+  Node5 [label="lt_platform.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00323.html",tooltip="Preprocessor symbols for canonical identification of OS, architecture, and compiler."];
+  Node4 -> Node6 [color="steelblue1",style="solid"];
+  Node6 [label="lt_define.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00281.html",tooltip="Preprocessor definitions used throughout LizardTech sources."];
+  Node6 -> Node5 [color="steelblue1",style="solid"];
+  Node6 -> Node7 [color="steelblue1",style="solid"];
+  Node7 [label="lt_types.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00332.html",tooltip="Declaration of standard types and limits in a C-interface."];
+  Node7 -> Node8 [color="steelblue1",style="solid"];
+  Node8 [label="limits.h",height=0.2,width=0.4,color="grey60", fillcolor="#E0E0E0", style="filled",tooltip=" "];
+  Node7 -> Node9 [color="steelblue1",style="solid"];
+  Node9 [label="float.h",height=0.2,width=0.4,color="grey60", fillcolor="#E0E0E0", style="filled",tooltip=" "];
+  Node7 -> Node5 [color="steelblue1",style="solid"];
+  Node4 -> Node7 [color="steelblue1",style="solid"];
+  Node4 -> Node10 [color="steelblue1",style="solid"];
+  Node10 [label="lt_status.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00326.html",tooltip="Declaration of the LT_STATUS type and some commonly used status codes."];
+  Node3 -> Node11 [color="steelblue1",style="solid"];
+  Node11 [label="stddef.h",height=0.2,width=0.4,color="grey60", fillcolor="#E0E0E0", style="filled",tooltip=" "];
+  Node2 -> Node12 [color="steelblue1",style="solid"];
+  Node12 [label="lti_geoImageReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00155.html",tooltip=" "];
+  Node12 -> Node13 [color="steelblue1",style="solid"];
+  Node13 [label="lti_imageReader.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00170.html",tooltip=" "];
+  Node13 -> Node14 [color="steelblue1",style="solid"];
+  Node14 [label="lti_imageStage.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00173.html",tooltip=" "];
+  Node14 -> Node15 [color="steelblue1",style="solid"];
+  Node15 [label="lti_image.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00164.html",tooltip=" "];
+  Node15 -> Node3 [color="steelblue1",style="solid"];
+  Node15 -> Node16 [color="steelblue1",style="solid"];
+  Node16 [label="lti_referenceCountedObject.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00239.html",tooltip=" "];
+  Node16 -> Node3 [color="steelblue1",style="solid"];
+  Node13 -> Node17 [color="steelblue1",style="solid"];
+  Node17 [label="lti_imageStageOverrides.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00179.html",tooltip=" "];
+  Node17 -> Node3 [color="steelblue1",style="solid"];
+  Node1 -> Node18 [color="steelblue1",style="solid"];
+  Node18 [label="lti_imageFilter.h",height=0.2,width=0.4,color="grey40", fillcolor="white", style="filled",URL="$a00167.html",tooltip=" "];
+  Node18 -> Node14 [color="steelblue1",style="solid"];
+  Node18 -> Node17 [color="steelblue1",style="solid"];
+}
