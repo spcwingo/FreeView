@@ -81,7 +81,7 @@ mod tests {
             DjvuCodec
                 .decode(
                     &encoded,
-                    &DecodeOptions {
+                    &DecodeOptions { path: String::new(),
                         page: 1,
                         ..DecodeOptions::default()
                     }

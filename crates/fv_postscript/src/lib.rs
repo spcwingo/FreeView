@@ -81,7 +81,7 @@ mod tests {
         let second = PostscriptCodec
             .decode(
                 DOCUMENT,
-                &DecodeOptions {
+                &DecodeOptions { path: String::new(),
                     page: 1,
                     ..DecodeOptions::default()
                 },

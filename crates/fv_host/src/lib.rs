@@ -11,6 +11,7 @@ pub fn load(path: &Path) -> Result<Image> {
 
 pub fn load_with_options(path: &Path, options: &LoadOptions) -> Result<Image> {
     let codec_options = DecodeOptions {
+        path: path.to_string_lossy().into_owned(),
         page: u32::try_from(options.page)
             .map_err(|_| Error::Invalid("page index exceeds the plugin ABI range".into()))?,
         allow_alpha: options.allow_alpha,
@@ -360,7 +361,7 @@ mod tests {
         let path = directory.join("invalid.ecw");
         fs::write(&path, b"not an ECW file").unwrap();
         let error = load(&path).unwrap_err().to_string();
-        assert!(error.contains("ECW decoding requires"), "{error}");
+        assert!(error.contains("ECW support not compiled"), "{error}");
         assert!(error.contains("ImageMagick could not decode"), "{error}");
         fs::remove_dir_all(directory).unwrap();
     }

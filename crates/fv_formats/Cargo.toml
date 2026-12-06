@@ -9,6 +9,8 @@ crate-type = ["rlib", "cdylib"]
 
 [features]
 legacy-export = []
+mrsid = ["fv_plugin_api/mrsid"]
+ecw = ["fv_plugin_api/ecw"]
 
 [dependencies]
 fv_core.workspace = true

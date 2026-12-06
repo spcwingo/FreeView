@@ -1,0 +1,33 @@
+# Dockerfile for building FreeView Windows executable
+# Build: docker build -t freeview-win -f Dockerfile.windows .
+# Run:   docker run --rm -v $(pwd):/src freeview-win
+# Output: target/i686-pc-windows-gnu/release/freeview.exe
+
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+
+# Install Rust
+RUN powershell -Command "Invoke-WebRequest -Uri 'https://win.rustup.rs/x86_64' -OutFile 'rustup-init.exe'; \
+    .\rustup-init.exe -y --default-toolchain stable --profile minimal; \
+    $env:PATH += ';C:\Users\ContainerAdministrator\.cargo\bin'"
+
+# Install mingw-w64 cross-compiler (via chocolatey)
+RUN powershell -Command "Set-ExecutionPolicy Bypass -Scope Process -Force; \
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072; \
+    iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1')); \
+    choco install mingw -y --version 12.2.0"
+
+# Add mingw to PATH
+ENV PATH="C:\ProgramData\chocolatey\bin;C:\Users\ContainerAdministrator\.cargo\bin;${PATH}"
+
+# Set up cargo target
+RUN rustup target add i686-pc-windows-gnu
+
+WORKDIR /src
+
+# Copy source
+COPY . .
+
+# Build
+RUN cargo build --release --target i686-pc-windows-gnu -p freeview
+
+# Output location: target/i686-pc-windows-gnu/release/freeview.exe

@@ -303,7 +303,7 @@ mod platform {
         let channels = bytes[12];
         let image = QoiCodec.decode(
             &bytes,
-            &DecodeOptions {
+            &DecodeOptions { path: String::new(),
                 page: 0,
                 allow_alpha,
                 background: [0, 0, 0, 0],

@@ -311,6 +311,7 @@ pub fn load_page(path: &Path, page: usize, options: &LoadOptions) -> Result<Imag
             fv_mng::MngCodec.decode(
                 &bytes,
                 &DecodeOptions {
+                    path: path.to_string_lossy().into_owned(),
                     page,
                     allow_alpha: true,
                     background: options.background,

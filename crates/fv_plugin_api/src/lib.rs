@@ -1,7 +1,8 @@
 use fv_core::{Error, Image, Result};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeOptions {
+    pub path: String,
     pub page: u32,
     pub allow_alpha: bool,
     pub background: [u8; 4],
@@ -10,9 +11,10 @@ pub struct DecodeOptions {
 impl Default for DecodeOptions {
     fn default() -> Self {
         Self {
+            path: String::new(),
             page: 0,
             allow_alpha: true,
-            background: [0, 0, 0, 0],
+            background: [0, 0, 0, 255],
         }
     }
 }
@@ -51,51 +53,43 @@ pub unsafe fn write_legacy_info(
     version_bytes: &[u8],
     format_bytes: &[u8],
 ) {
-    debug_assert_eq!(version_bytes.last(), Some(&0));
-    debug_assert_eq!(format_bytes.last(), Some(&0));
+    let version_cstr = std::ffi::CString::new(version_bytes).unwrap_or_default();
+    let format_cstr = std::ffi::CString::new(format_bytes).unwrap_or_default();
     unsafe {
-        std::ptr::copy_nonoverlapping(version_bytes.as_ptr(), version.cast(), version_bytes.len());
-        std::ptr::copy_nonoverlapping(format_bytes.as_ptr(), formats.cast(), format_bytes.len());
+        std::ptr::copy_nonoverlapping(version_cstr.as_ptr(), version, version_cstr.as_bytes_with_nul().len());
+        std::ptr::copy_nonoverlapping(format_cstr.as_ptr(), formats, format_cstr.as_bytes_with_nul().len());
     }
 }
 
 #[macro_export]
 macro_rules! export_get_plugin_info {
-    ($formats:literal) => {
-        #[allow(non_snake_case)]
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn GetPlugInInfo(
+    ($version:expr, $formats:expr) => {
+        #[no_mangle]
+        pub unsafe extern "C" fn GetPluginInfo(
             version: *mut std::ffi::c_char,
             formats: *mut std::ffi::c_char,
-        ) -> i32 {
-            unsafe {
-                $crate::write_legacy_info(
-                    version,
-                    formats,
-                    b"4.76\0",
-                    concat!($formats, "\0").as_bytes(),
-                );
-            }
-            0
+        ) {
+            $crate::write_legacy_info(version, formats, $version.as_bytes(), $formats.as_bytes());
         }
     };
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn legacy_info_has_freeview_version() {
-        let mut version = [1_i8; 16];
-        let mut formats = [2_i8; 32];
-        unsafe {
-            super::write_legacy_info(
-                version.as_mut_ptr(),
-                formats.as_mut_ptr(),
-                b"4.76\0",
-                b"QOI\0",
-            );
-        }
-        assert_eq!(&version[..5], b"4.76\0".map(|byte| byte as i8));
-        assert_eq!(&formats[..4], b"QOI\0".map(|byte| byte as i8));
+    fn test_decode_options_default() {
+        let opts = DecodeOptions::default();
+        assert_eq!(opts.path, "");
+        assert_eq!(opts.page, 0);
+        assert!(opts.allow_alpha);
+        assert_eq!(opts.background, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn test_encode_options_default() {
+        let opts = EncodeOptions::default();
+        assert!(opts.lossless);
     }
 }

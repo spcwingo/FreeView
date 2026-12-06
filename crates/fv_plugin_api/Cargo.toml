@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+mrsid = []
+ecw = []
+
 [dependencies]
 fv_core.workspace = true

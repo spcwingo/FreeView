@@ -312,7 +312,7 @@ mod tests {
         let image = QoiCodec
             .decode(
                 &bytes,
-                &DecodeOptions {
+                &DecodeOptions { path: String::new(),
                     allow_alpha: false,
                     background: [0, 100, 0, 255],
                     page: 0,

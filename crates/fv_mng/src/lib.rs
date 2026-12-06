@@ -440,7 +440,7 @@ mod tests {
             let image = MngCodec
                 .decode(
                     &input,
-                    &DecodeOptions {
+                    &DecodeOptions { path: String::new(),
                         page,
                         ..DecodeOptions::default()
                     },
@@ -486,7 +486,7 @@ mod tests {
         let second = MngCodec
             .decode(
                 input,
-                &DecodeOptions {
+                &DecodeOptions { path: String::new(),
                     page: 1,
                     ..DecodeOptions::default()
                 },
@@ -510,7 +510,7 @@ mod tests {
             MngCodec
                 .decode(
                     input,
-                    &DecodeOptions {
+                    &DecodeOptions { path: String::new(),
                         page: 2,
                         ..DecodeOptions::default()
                     }

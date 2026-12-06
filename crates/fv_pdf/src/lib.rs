@@ -71,7 +71,7 @@ mod tests {
         let second = PdfCodec
             .decode(
                 &bytes,
-                &DecodeOptions {
+                &DecodeOptions { path: String::new(),
                     page: 1,
                     ..DecodeOptions::default()
                 },
@@ -85,7 +85,7 @@ mod tests {
             PdfCodec
                 .decode(
                     &bytes,
-                    &DecodeOptions {
+                    &DecodeOptions { path: String::new(),
                         page: 2,
                         ..DecodeOptions::default()
                     }

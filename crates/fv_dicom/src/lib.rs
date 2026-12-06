@@ -66,7 +66,7 @@ mod tests {
             DicomCodec
                 .decode(
                     input,
-                    &DecodeOptions {
+                    &DecodeOptions { path: String::new(),
                         page: 1,
                         ..DecodeOptions::default()
                     }

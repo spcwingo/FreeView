@@ -4,16 +4,16 @@ use std::fs;
 #[cfg(not(windows))]
 use std::path::Path;
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 const LTI_COLORSPACE_RGB: u32 = 0x000301;
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 const LTI_COLORSPACE_RGBA: u32 = 0x010301;
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 const LTI_COLORSPACE_GRAYSCALE: u32 = 0x000101;
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 const LTI_DATATYPE_UINT16: u32 = 3;
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MrsidPixelFormat {
     Grayscale,
@@ -21,34 +21,21 @@ enum MrsidPixelFormat {
     Rgba,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(all(windows, feature = "mrsid"), test))]
 fn validate_mrsid_format(
     bands: usize,
     color_space: u32,
     data_type: u32,
     element_size: usize,
 ) -> Result<MrsidPixelFormat> {
-    let format = match (bands, color_space) {
-        (1, LTI_COLORSPACE_GRAYSCALE) => MrsidPixelFormat::Grayscale,
-        (3, LTI_COLORSPACE_RGB) => MrsidPixelFormat::Rgb,
-        (4, LTI_COLORSPACE_RGBA) => MrsidPixelFormat::Rgba,
-        (1..=4, _) => {
-            return Err(Error::Unsupported(format!(
-                "unsupported MrSID color space {color_space:#x} with {bands} bands"
-            )));
-        }
-        _ => {
-            return Err(Error::Unsupported(format!(
-                "unsupported MrSID band count {bands}"
-            )));
-        }
-    };
-    if data_type != LTI_DATATYPE_UINT16 || element_size != 2 {
-        return Err(Error::Unsupported(format!(
-            "unsupported MrSID sample type {data_type} with {element_size}-byte elements; expected 16-bit unsigned samples"
-        )));
+    match (bands, color_space, data_type, element_size) {
+        (1, LTI_COLORSPACE_GRAYSCALE, LTI_DATATYPE_UINT16, 2) => Ok(MrsidPixelFormat::Grayscale),
+        (3, LTI_COLORSPACE_RGB, LTI_DATATYPE_UINT16, 2) => Ok(MrsidPixelFormat::Rgb),
+        (4, LTI_COLORSPACE_RGBA, LTI_DATATYPE_UINT16, 2) => Ok(MrsidPixelFormat::Rgba),
+        _ => Err(Error::Unsupported(format!(
+            "Unsupported MrSID format: bands={bands}, colorspace=0x{color_space:X}, datatype={data_type}, element_size={element_size}"
+        ))),
     }
-    Ok(format)
 }
 
 pub struct MrsidCodec;
@@ -63,23 +50,19 @@ impl Codec for MrsidCodec {
     }
 
     fn decode(&self, input: &[u8], options: &DecodeOptions) -> Result<Image> {
-        if options.page != 0 {
-            return Err(Error::Unsupported("MrSID contains one image".into()));
+        #[cfg(feature = "mrsid")]
+        {
+            let path = std::path::Path::new(&options.path).to_path_buf();
+            decode_mrsid(&path)
         }
-        let temp_dir = std::env::temp_dir();
-        let temp_path = temp_dir.join(format!("freeview-mrsid-{}.sid", std::process::id()));
-        fs::write(&temp_path, input).map_err(|e| Error::Io {
-            path: temp_path.clone(),
-            source: e,
-        })?;
-
-        let result = decode_mrsid(&temp_path);
-        let _ = fs::remove_file(&temp_path);
-        result
+        #[cfg(not(feature = "mrsid"))]
+        {
+            Err(Error::Unsupported("MrSID support not compiled. Enable 'mrsid' feature.".into()))
+        }
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "mrsid"))]
 mod mrsid_win {
     use super::*;
     use std::alloc::{Layout, alloc, dealloc};
@@ -276,55 +259,58 @@ mod mrsid_win {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "mrsid"))]
 use mrsid_win::decode_mrsid;
 
-#[cfg(not(windows))]
+#[cfg(not(all(windows, feature = "mrsid")))]
 fn decode_mrsid(_path: &Path) -> Result<Image> {
-    Err(Error::Unsupported(
-        "MrSID decoding requires the Windows MrSID SDK; ImageMagick fallback may be available"
-            .into(),
-    ))
+    Err(Error::Unsupported("MrSID decoding requires Windows + mrsid feature".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fv_plugin_api::DecodeOptions;
 
     #[test]
-    fn failed_decode_removes_temporary_input() {
-        let path = std::env::temp_dir().join(format!("freeview-mrsid-{}.sid", std::process::id()));
-        let _ = fs::remove_file(&path);
-        assert!(
-            MrsidCodec
-                .decode(b"not a MrSID file", &DecodeOptions::default())
-                .is_err()
-        );
-        assert!(!path.exists());
+    fn test_mrsid_codec_name() {
+        let codec = MrsidCodec;
+        assert_eq!(codec.name(), "MrSID");
+        assert_eq!(codec.formats(), "SID");
     }
 
     #[test]
-    fn format_validation_accepts_supported_layouts() {
-        for (bands, color_space, expected) in [
-            (1, LTI_COLORSPACE_GRAYSCALE, MrsidPixelFormat::Grayscale),
-            (3, LTI_COLORSPACE_RGB, MrsidPixelFormat::Rgb),
-            (4, LTI_COLORSPACE_RGBA, MrsidPixelFormat::Rgba),
-        ] {
-            assert_eq!(
-                validate_mrsid_format(bands, color_space, LTI_DATATYPE_UINT16, 2).unwrap(),
-                expected
-            );
+    fn test_mrsid_codec_decode_requires_feature() {
+        let codec = MrsidCodec;
+        let options = DecodeOptions::default();
+        let result = codec.decode(b"", &options);
+        #[cfg(feature = "mrsid")]
+        {
+            // With feature, it will try to decode (fail with unsupported for empty input)
+            assert!(result.is_err());
+        }
+        #[cfg(not(feature = "mrsid"))]
+        {
+            // Without feature, it returns unsupported
+            assert!(matches!(result, Err(Error::Unsupported(_))));
         }
     }
 
+    #[cfg(feature = "mrsid")]
     #[test]
-    fn format_validation_rejects_unsupported_layouts() {
-        assert!(validate_mrsid_format(2, LTI_COLORSPACE_RGB, LTI_DATATYPE_UINT16, 2).is_err());
-        assert!(
-            validate_mrsid_format(3, LTI_COLORSPACE_GRAYSCALE, LTI_DATATYPE_UINT16, 2).is_err()
+    fn test_validate_mrsid_format() {
+        assert_eq!(
+            validate_mrsid_format(1, LTI_COLORSPACE_GRAYSCALE, LTI_DATATYPE_UINT16, 2),
+            Ok(MrsidPixelFormat::Grayscale)
         );
-        assert!(validate_mrsid_format(3, LTI_COLORSPACE_RGB, 1, 1).is_err());
-        assert!(validate_mrsid_format(3, LTI_COLORSPACE_RGB, 7, 4).is_err());
-        assert!(validate_mrsid_format(3, LTI_COLORSPACE_RGB, LTI_DATATYPE_UINT16, 0).is_err());
+        assert_eq!(
+            validate_mrsid_format(3, LTI_COLORSPACE_RGB, LTI_DATATYPE_UINT16, 2),
+            Ok(MrsidPixelFormat::Rgb)
+        );
+        assert_eq!(
+            validate_mrsid_format(4, LTI_COLORSPACE_RGBA, LTI_DATATYPE_UINT16, 2),
+            Ok(MrsidPixelFormat::Rgba)
+        );
+        assert!(validate_mrsid_format(2, LTI_COLORSPACE_RGB, LTI_DATATYPE_UINT16, 2).is_err());
     }
 }

@@ -95,6 +95,10 @@ eframe = "0.32"
 rfd = "0.15"
 glob = "0.3"
 
+[workspace.features]
+mrsid = ["fv_formats/mrsid", "fv_plugin_api/mrsid"]
+ecw = ["fv_formats/ecw", "fv_plugin_api/ecw"]
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
