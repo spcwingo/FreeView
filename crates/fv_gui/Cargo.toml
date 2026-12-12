@@ -17,6 +17,7 @@ fv_paint.workspace = true
 fv_ftp.workspace = true
 fv_email.workspace = true
 fv_filmsim.workspace = true
+fv_plugins.workspace = true
 fv_print.workspace = true
 fv_scan.workspace = true
 fv_burning.workspace = true

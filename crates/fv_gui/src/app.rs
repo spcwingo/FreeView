@@ -10,6 +10,7 @@ use crate::zoom::Zoom;
 use eframe::egui::{self, ColorImage, Context, TextureHandle, TextureOptions};
 use fv_core::{Image, LoadOptions, ResizeFilter};
 use fv_paint::TextStyle;
+use fv_plugins::{PluginParams, PluginRegistry};
 use fv_scan::ScanEnumerationState;
 use rfd::FileDialog;
 use std::collections::{HashMap, HashSet};
@@ -92,7 +93,6 @@ pub enum Command {
     Adjustments,
     AutoContrast,
     Effect(fv_effects::Effect),
-    EightBfFilter,
     SwapColors(fv_effects::SwapColors),
     PreviousPage,
     NextPage,
@@ -266,7 +266,7 @@ pub struct ViewerApp {
     ocr_result_text: String,
     ocr_language: String,
     ocr_languages: Option<Vec<String>>,
-    show_8bf_warning: bool,
+    plugin_registry: PluginRegistry,
 }
 
 impl ViewerApp {
@@ -282,6 +282,7 @@ impl ViewerApp {
             fullscreen_exit: options.fullscreen_exit,
             slideshow_close: options.slideshow_close,
             slide_times: options.slide_times,
+            plugin_registry: Default::default(),
             ..Default::default()
         };
         if options.slideshow {
@@ -612,119 +613,6 @@ impl ViewerApp {
         }
     }
 
-    fn apply_8bf(&mut self, ctx: &Context) {
-        if !is_filter_factory_available() {
-            self.error = Some(filter_factory_status_message());
-            return;
-        }
-        let Some(image) = &self.image else {
-            self.error = Some("No image loaded".to_owned());
-            return;
-        };
-        if self.loaded_path.is_none() {
-            self.error = Some("No source file path".to_owned());
-            return;
-        }
-
-        // Save current image as BMP to temp file
-        let temp_dir = std::env::temp_dir();
-        let input_bmp = temp_dir.join("freeview-8bf-input.bmp");
-        let output_bmp = temp_dir.join("freeview-8bf-output.bmp");
-
-        let bmp_image = match fv_8bf::BmpImage::from_rgba(
-            image.width(),
-            image.height(),
-            image.as_rgba().to_vec(),
-        ) {
-            Ok(bmp) => bmp,
-            Err(e) => {
-                self.error = Some(format!("Failed to create BMP: {e}"));
-                return;
-            }
-        };
-
-        if let Err(e) = fv_8bf::write_bmp(&input_bmp, &bmp_image) {
-            self.error = Some(format!("Failed to write temp BMP: {e}"));
-            return;
-        }
-
-        // Find host and filter
-        let status = filter_factory_status();
-        let host_path = match status {
-            crate::filter_factory::FilterFactoryStatus::Available => {
-                // Find pspiHost.dll
-                let paths = crate::filter_factory::search_paths();
-                paths
-                    .iter()
-                    .filter_map(|p| {
-                        let host = p.join("pspiHost.dll");
-                        if host.exists() { Some(host) } else { None }
-                    })
-                    .next()
-            }
-            _ => None,
-        };
-        let host_path = match host_path {
-            Some(p) => p,
-            None => {
-                self.error = Some("pspiHost.dll not found".to_owned());
-                return;
-            }
-        };
-
-        let filter_path = match status {
-            crate::filter_factory::FilterFactoryStatus::Available => {
-                let paths = crate::filter_factory::search_paths();
-                paths
-                    .iter()
-                    .filter_map(|p| {
-                        for name in crate::filter_factory::PLUGIN_DLL_NAMES {
-                            let filter = p.join(name);
-                            if filter.exists() {
-                                return Some(filter);
-                            }
-                        }
-                        None
-                    })
-                    .next()
-            }
-            _ => None,
-        };
-        let filter_path = match filter_path {
-            Some(p) => p,
-            None => {
-                self.error = Some("Filter DLL (PLUGIN.dll) not found".to_owned());
-                return;
-            }
-        };
-
-        // Run the 8BF filter
-        match fv_8bf::apply_filter(&host_path, &filter_path, &input_bmp, &output_bmp) {
-            Ok(()) => {
-                // Load the output BMP
-                match fv_8bf::read_bmp(&output_bmp) {
-                    Ok(bmp) => {
-                        let rgba = bmp.pixels().to_vec();
-                        let new_image = Image::new(bmp.width(), bmp.height(), rgba).unwrap();
-                        self.set_image(ctx, new_image);
-                        self.modified = true;
-                        self.status = "8BF filter applied".to_owned();
-                        self.push_history(ctx);
-                    }
-                    Err(e) => {
-                        self.error = Some(format!("Failed to read output BMP: {e}"));
-                    }
-                }
-            }
-            Err(e) => {
-                self.error = Some(format!("8BF filter failed: {e}"));
-            }
-        }
-
-        // Cleanup temp files
-        let _ = std::fs::remove_file(input_bmp);
-        let _ = std::fs::remove_file(output_bmp);
-    }
 
     fn show_central(&mut self, ctx: &Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -2128,130 +2016,6 @@ impl ViewerApp {
             });
     }
 
-    fn show_8bf_warning_dialog(&mut self, ctx: &Context) {
-        if !self.show_8bf_warning {
-            return;
-        }
-        let mut continue_anyway = false;
-        egui::Window::new("⚠ Windows 8BF Runtime Required")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.set_min_width(400.0);
-                ui.set_max_width(500.0);
-                ui.vertical(|ui| {
-                    ui.add_space(10.0);
-                    ui.heading("⚠ Windows 8BF Dependencies Missing");
-                    ui.add_space(5.0);
-                    ui.label(crate::filter_factory::filter_factory_status_message());
-                    ui.add_space(10.0);
-
-                    ui.separator();
-                    ui.add_space(5.0);
-
-                    ui.label("FreeView's native libfv_plugin_runtime.so supports plugins compiled natively for Linux.");
-                    ui.label("It cannot execute existing Windows .8bf binaries; those still require Wine and the Windows runtime DLLs.");
-                    ui.add_space(10.0);
-                    ui.label("To run this Windows Filter Factory plugin, install the missing components:");
-                    ui.add_space(5.0);
-
-                    // List missing components with download links
-                    ui.vertical(|ui| {
-                        ui.label("Required components:");
-                        ui.add_space(5.0);
-
-                        if !crate::filter_factory::is_plugin_dll_32_available() || !crate::filter_factory::is_plugin_dll_64_available() {
-                            ui.horizontal(|ui| {
-                                ui.label("• PLUGIN.dll (Filter Factory runtime)");
-                                if ui.small_button("⚠ dllme.com (unofficial)").clicked() {
-                                    open_url(crate::filter_factory::FilterFactoryDownloadUrls::PLUGIN_DLL);
-                                }
-                            });
-                        }
-
-                        if !crate::filter_factory::is_msvcrt10_available() {
-                            ui.horizontal(|ui| {
-                                ui.label("• MSVCRT10.dll (Visual C++ 1.0 runtime, 32-bit only)");
-                                if ui.small_button("⚠ dllme.com (unofficial)").clicked() {
-                                    open_url(crate::filter_factory::FilterFactoryDownloadUrls::MSVCRT10_DLL);
-                                }
-                            });
-                        }
-                    });
-
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(10.0);
-
-                    // Installation instructions
-                    ui.vertical(|ui| {
-                        ui.label("📁 Installation Instructions:");
-                        ui.add_space(5.0);
-                        ui.label("1. Download the DLLs using the links below");
-                        ui.label("2. Extract/unzip the downloaded files");
-                        ui.label("3. Place the DLLs in one of these locations (searched at startup):");
-                        for path in get_install_locations_display() {
-                            ui.label(format!("   • {}", path));
-                        }
-                        ui.label("4. Restart FreeView");
-                        ui.add_space(5.0);
-                        ui.hyperlink_to(
-                            "Wine is required on Linux/Unix to run existing Windows .8bf plugins.",
-                            crate::filter_factory::FilterFactoryDownloadUrls::WINEHQ,
-                        );
-                    });
-
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(10.0);
-
-                    ui.label("Options:");
-                    ui.add_space(5.0);
-
-                    ui.horizontal(|ui| {
-                        if ui.add_sized([120.0, 30.0], egui::Button::new("✓ Continue Anyway")).clicked() {
-                            continue_anyway = true;
-                        }
-
-                        if ui.add_sized([150.0, 30.0], egui::Button::new("🔗 Adobe SDK (official)")).clicked() {
-                            open_url(crate::filter_factory::FilterFactoryDownloadUrls::ADOBE_FILTER_FACTORY_SDK);
-                        }
-
-                        if ui.add_sized([150.0, 30.0], egui::Button::new("⚠ dllme.com PLUGIN.dll")).clicked() {
-                            open_url(crate::filter_factory::FilterFactoryDownloadUrls::PLUGIN_DLL);
-                        }
-
-                        if ui.add_sized([150.0, 30.0], egui::Button::new("⚠ dllme.com pspiHost.dll")).clicked() {
-                            open_url(crate::filter_factory::FilterFactoryDownloadUrls::PSPI_HOST_DLL);
-                        }
-
-                        if ui.add_sized([150.0, 30.0], egui::Button::new("⚠ dllme.com MSVCRT10.dll")).clicked() {
-                            open_url(crate::filter_factory::FilterFactoryDownloadUrls::MSVCRT10_DLL);
-                        }
-
-                        if ui.add_sized([120.0, 30.0], egui::Button::new("🔗 Microsoft VC++")).clicked() {
-                            open_url(crate::filter_factory::FilterFactoryDownloadUrls::MICROSOFT_VC_REDIST);
-                        }
-
-                        if ui.add_sized([100.0, 30.0], egui::Button::new("✗ Cancel")).clicked() {
-                            self.show_8bf_warning = false;
-                        }
-                    });
-
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(5.0);
-                    ui.small("⚠ LEGAL WARNING: dllme.com is an unofficial third-party site.");
-                    ui.small("Downloading DLLs carries risks (malware, version mismatch, license).");
-                    ui.small("YOU ASSUME ALL RESPONSIBILITY. FreeView developers not liable.");
-                    ui.small("Prefer official sources (Adobe SDK, Microsoft) when possible.");
-                });
-            });
-        if continue_anyway {
-            self.execute(ctx, Command::EightBfFilter);
-        }
-    }
 
     fn show_error(&mut self, ctx: &Context) {
         if let Some(error) = self.error.clone() {
@@ -2479,17 +2243,6 @@ impl ViewerApp {
                     }
                     ui.separator();
                     self.show_swap_colors_menu(ctx, ui, has_image);
-                    if ui
-                        .add_enabled(has_image, egui::Button::new("Photoshop 8BF Filter..."))
-                        .clicked()
-                    {
-                        if !crate::filter_factory::is_filter_factory_available() {
-                            self.show_8bf_warning = true;
-                        } else {
-                            self.execute(ctx, Command::EightBfFilter);
-                        }
-                        ui.close();
-                    }
                     ui.separator();
                     if ui
                         .add_enabled(has_image, egui::Button::new("Apply Film LUT..."))
@@ -2639,17 +2392,43 @@ impl ViewerApp {
                 }
             }
             ui.separator();
-            if ui
-                .add_enabled(has_image, egui::Button::new("Photoshop 8BF Filter..."))
-                .clicked()
-            {
-                if !crate::filter_factory::is_filter_factory_available() {
-                    self.show_8bf_warning = true;
+            ui.menu_button("Plugins", |ui| {
+                let registry = &self.plugin_registry;
+                let plugins = registry.list();
+                if plugins.is_empty() {
+                    ui.add_enabled_ui(false, |ui| {
+                        ui.label("No plugins available");
+                    });
                 } else {
-                    action = Some(Command::EightBfFilter);
+                    for (name, _) in plugins {
+                        let enabled = has_image;
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if ui.button(name).clicked() {
+                                if let Some(image) = &self.image {
+                                    let image = image.clone();
+                                    let registry = &self.plugin_registry;
+                                    match registry.apply(name, &image, &PluginParams::default()) {
+                                        Ok(result) => {
+                                            self.set_image(ui.ctx(), result);
+                                            self.modified = true;
+                                        }
+                                        Err(e) => {
+                                            self.error = Some(format!("Plugin error: {}", e));
+                                        }
+                                    }
+                                }
+                                ui.close();
+                            }
+                            if !enabled {
+                                ui.label("(load an image first)");
+                            }
+                        });
+                        if !enabled {
+                            ui.add_space(4.0);
+                        }
+                    }
                 }
-                ui.close();
-            }
+            });
         });
         action
     }
@@ -2773,7 +2552,6 @@ impl ViewerApp {
                     fv_effects::apply(img, effect)
                 })
             }
-            Command::EightBfFilter => self.apply_8bf(ctx),
             Command::SwapColors(mode) => {
                 self.transform(ctx, "Color channels swapped", move |img| {
                     fv_effects::swap_colors(img, mode)
@@ -2909,7 +2687,6 @@ impl ViewerApp {
         self.show_paint_toolbar(ctx);
         self.show_text_dialog(ctx);
         self.show_ocr_result_dialog(ctx);
-        self.show_8bf_warning_dialog(ctx);
     }
 }
 
@@ -2996,7 +2773,7 @@ impl Default for ViewerApp {
             adjustment_original: None,
             error: None,
             status: String::new(),
-            show_8bf_warning: false,
+            plugin_registry: PluginRegistry::default(),
         }
     }
 }

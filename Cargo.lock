@@ -2190,6 +2190,7 @@ dependencies = [
  "fv_ocr",
  "fv_optipng",
  "fv_paint",
+ "fv_plugins",
  "fv_print",
  "fv_scan",
  "fv_video",
