@@ -282,7 +282,7 @@ impl ViewerApp {
             fullscreen_exit: options.fullscreen_exit,
             slideshow_close: options.slideshow_close,
             slide_times: options.slide_times,
-            plugin_registry: Default::default(),
+            plugin_registry: fv_plugins::builtin_plugins(),
             ..Default::default()
         };
         if options.slideshow {
@@ -2773,7 +2773,7 @@ impl Default for ViewerApp {
             adjustment_original: None,
             error: None,
             status: String::new(),
-            plugin_registry: PluginRegistry::default(),
+            plugin_registry: fv_plugins::builtin_plugins(),
         }
     }
 }
