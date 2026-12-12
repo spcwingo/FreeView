@@ -1953,6 +1953,7 @@ dependencies = [
  "fv_jpeg",
  "fv_metadata",
  "fv_plugin_api",
+ "fv_plugins",
  "fv_slideshow",
  "glob",
 ]
@@ -2345,6 +2346,16 @@ dependencies = [
  "hex",
  "rand 0.10.4",
  "serde_json",
+]
+
+[[package]]
+name = "fv_plugins"
+version = "0.1.0"
+dependencies = [
+ "fv_8bf",
+ "fv_core",
+ "fv_effects",
+ "fv_plugin_api",
 ]
 
 [[package]]

@@ -225,7 +225,7 @@ fn box_blur(image: &Image, radius: u32) -> Result<Image> {
     Image::new(width, height, output)
 }
 
-fn gaussian_blur(image: &Image, sigma: f64) -> Result<Image> {
+pub fn gaussian_blur(image: &Image, sigma: f64) -> Result<Image> {
     if !sigma.is_finite() || sigma <= 0.0 || sigma > 100.0 {
         return Err(Error::Invalid(
             "Gaussian sigma must be finite and in 0..100".into(),
@@ -369,7 +369,7 @@ fn map_rgb_with_index(image: &Image, mut operation: impl FnMut(u8, usize, &[u8])
     output
 }
 
-fn convolve(image: &Image, kernel: [i32; 9], bias: i32) -> Image {
+pub fn convolve(image: &Image, kernel: [i32; 9], bias: i32) -> Image {
     let mut output = image.clone();
     let (width, height) = image.dimensions();
     let stride = width as usize * 4;

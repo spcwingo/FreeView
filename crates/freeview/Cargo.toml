@@ -17,7 +17,9 @@ fv_formats.workspace = true
 fv_effects.workspace = true
 fv_gui.workspace = true
 glob.workspace = true
+fv_plugins = { workspace = true, optional = true }
 
 [features]
 mrsid = ["fv_formats/mrsid", "fv_plugin_api/mrsid"]
 ecw = ["fv_formats/ecw", "fv_plugin_api/ecw"]
+plugins = ["fv_plugins"]

@@ -40,6 +40,7 @@ members = [
     "crates/fv_cad",
     "crates/fv_svg",
     "crates/fv_gui",
+    "crates/fv_plugins",
     "crates/freeview",
 ]
 resolver = "2"
@@ -89,6 +90,7 @@ fv_burning = { path = "crates/fv_burning" }
 fv_cad = { path = "crates/fv_cad" }
 fv_svg = { path = "crates/fv_svg" }
 fv_gui = { path = "crates/fv_gui" }
+fv_plugins = { path = "crates/fv_plugins" }
 image = { version = "0.25", default-features = false, features = ["avif", "bmp", "dds", "exr", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 thiserror = "2"
 eframe = "0.32"
