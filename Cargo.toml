@@ -39,6 +39,7 @@ members = [
     "crates/fv_burning",
     "crates/fv_cad",
     "crates/fv_svg",
+    "crates/fv_settings",
     "crates/fv_gui",
     "crates/fv_plugins",
     "crates/freeview",
@@ -89,10 +90,15 @@ fv_scan = { path = "crates/fv_scan" }
 fv_burning = { path = "crates/fv_burning" }
 fv_cad = { path = "crates/fv_cad" }
 fv_svg = { path = "crates/fv_svg" }
+fv_settings = { path = "crates/fv_settings" }
 fv_gui = { path = "crates/fv_gui" }
 fv_plugins = { path = "crates/fv_plugins" }
 image = { version = "0.25", default-features = false, features = ["avif", "bmp", "dds", "exr", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 thiserror = "2"
+parking_lot = "0.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "5"
 eframe = "0.32"
 rfd = "0.15"
 glob = "0.3"
