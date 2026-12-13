@@ -20,6 +20,7 @@ glob.workspace = true
 fv_plugins = { workspace = true, optional = true }
 
 [features]
+default = ["plugins"]
 mrsid = ["fv_formats/mrsid", "fv_plugin_api/mrsid"]
 ecw = ["fv_formats/ecw", "fv_plugin_api/ecw"]
 plugins = ["fv_plugins"]
