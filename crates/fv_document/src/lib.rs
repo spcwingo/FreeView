@@ -9,32 +9,28 @@ use std::process::Command;
 use std::time::Duration;
 
 pub fn write_tiff(path: &Path, images: &[Image]) -> Result<()> {
+    write_tiff_with_options(path, images, &fv_core::SaveOptions::default())
+}
+
+pub fn write_tiff_with_options(
+    path: &Path,
+    images: &[Image],
+    options: &fv_core::SaveOptions,
+) -> Result<()> {
     require_images(images)?;
-    let file = fs::File::create(path).map_err(|source| Error::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    let mut encoder =
-        tiff::encoder::TiffEncoder::new(file).map_err(|error| Error::Encode(error.to_string()))?;
-    for image in images {
-        if image.as_rgba().chunks_exact(4).all(|pixel| pixel[3] == 255) {
-            let rgb = rgb_pixels(image)?;
-            encoder
-                .new_image::<tiff::encoder::colortype::RGB8>(image.width(), image.height())
-                .and_then(|page| page.write_data(&rgb))
-                .map_err(|error| Error::Encode(error.to_string()))?;
-        } else {
-            encoder
-                .new_image::<tiff::encoder::colortype::RGBA8>(image.width(), image.height())
-                .and_then(|page| page.write_data(image.as_rgba()))
-                .map_err(|error| Error::Encode(error.to_string()))?;
-        }
-    }
-    Ok(())
+    let output = temporary_path(path, "write");
+    let result = fv_core::write_tiff_with_options(&output, images, options);
+    finish_atomic_write(&output, path, result)
 }
 
 pub fn write_pdf(path: &Path, images: &[Image]) -> Result<()> {
     require_images(images)?;
+    let output = temporary_path(path, "write");
+    let result = write_pdf_to(&output, images);
+    finish_atomic_write(&output, path, result)
+}
+
+fn write_pdf_to(path: &Path, images: &[Image]) -> Result<()> {
     let count = images.len();
     let last_id = 2 + count * 3;
     let mut offsets = vec![0_usize; last_id + 1];
@@ -60,13 +56,29 @@ pub fn write_pdf(path: &Path, images: &[Image]) -> Result<()> {
         let page_id = 3 + index * 3;
         let image_id = page_id + 1;
         let content_id = page_id + 2;
+        let (page_width, page_height) = image.dpi().map_or_else(
+            || (image.width() as f32, image.height() as f32),
+            |(dpi_x, dpi_y)| {
+                (
+                    if dpi_x == 0 {
+                        image.width() as f32
+                    } else {
+                        image.width() as f32 * 72.0 / dpi_x as f32
+                    },
+                    if dpi_y == 0 {
+                        image.height() as f32
+                    } else {
+                        image.height() as f32 * 72.0 / dpi_y as f32
+                    },
+                )
+            },
+        );
         object(
             &mut pdf,
             &mut offsets,
             page_id,
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /XObject << /Im0 {} 0 R >> >> /Contents {} 0 R >>",
-                image.width(), image.height(), image_id, content_id
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_width:.3} {page_height:.3}] /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R >>",
             )
             .as_bytes(),
         );
@@ -86,11 +98,7 @@ pub fn write_pdf(path: &Path, images: &[Image]) -> Result<()> {
         dictionary.extend_from_slice(&compressed);
         dictionary.extend_from_slice(b"\nendstream");
         object(&mut pdf, &mut offsets, image_id, &dictionary);
-        let content = format!(
-            "q\n{} 0 0 {} 0 0 cm\n/Im0 Do\nQ\n",
-            image.width(),
-            image.height()
-        );
+        let content = format!("q\n{page_width:.3} 0 0 {page_height:.3} 0 0 cm\n/Im0 Do\nQ\n");
         object(
             &mut pdf,
             &mut offsets,
@@ -170,6 +178,25 @@ pub fn append_pdf(path: &Path, image: &Image) -> Result<()> {
             Err(Error::Unsupported(format!(
                 "Ghostscript is unavailable: {error}"
             )))
+        }
+    }
+}
+
+fn finish_atomic_write(output: &Path, destination: &Path, result: Result<()>) -> Result<()> {
+    match result {
+        Ok(()) => {
+            if destination.exists() {
+                replace_file(output, destination)
+            } else {
+                fs::rename(output, destination).map_err(|source| Error::Io {
+                    path: destination.to_owned(),
+                    source,
+                })
+            }
+        }
+        Err(error) => {
+            let _ = fs::remove_file(output);
+            Err(error)
         }
     }
 }
@@ -257,10 +284,52 @@ pub fn contact_sheet(
     Ok(output)
 }
 
+/// Expands a user-facing one-based page list such as `1,3-5,8`.
+pub fn parse_page_selection(text: &str, count: usize) -> Result<Vec<usize>> {
+    let mut pages = Vec::new();
+    for part in text
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        let (start, end) = part
+            .split_once('-')
+            .map_or((part, part), |(a, b)| (a.trim(), b.trim()));
+        let start = start
+            .parse::<usize>()
+            .map_err(|_| Error::Invalid(format!("invalid page: {start}")))?;
+        let end = end
+            .parse::<usize>()
+            .map_err(|_| Error::Invalid(format!("invalid page: {end}")))?;
+        if start == 0 || end < start || end > count {
+            return Err(Error::Invalid(format!(
+                "page selection {part} is outside 1..={count}"
+            )));
+        }
+        pages.extend(start..=end);
+    }
+    if pages.is_empty() {
+        return Err(Error::Invalid("select at least one page".into()));
+    }
+    Ok(pages)
+}
+
 pub fn supports_multipage(path: &Path) -> bool {
     matches!(
         extension(path).as_deref(),
-        Some("tif" | "tiff" | "gif" | "mng" | "png")
+        Some(
+            "tif"
+                | "tiff"
+                | "gif"
+                | "mng"
+                | "png"
+                | "apng"
+                | "webp"
+                | "heic"
+                | "heif"
+                | "hif"
+                | "pdf",
+        )
     )
 }
 
@@ -270,6 +339,7 @@ pub fn page_count(path: &Path) -> Result<usize> {
         source,
     })?;
     match extension(path).as_deref() {
+        Some("pdf") => fv_pdf::page_count(&bytes),
         Some("tif" | "tiff") => {
             let mut decoder = tiff::decoder::Decoder::new(std::io::Cursor::new(bytes))
                 .map_err(|error| Error::Decode(error.to_string()))?;
@@ -284,8 +354,14 @@ pub fn page_count(path: &Path) -> Result<usize> {
             }
             Ok(count)
         }
+        Some("heic" | "heif" | "hif") => fv_heif::page_count(&bytes),
+        Some("webp") => {
+            let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            Ok(decoder.into_frames().count())
+        }
         Some("mng") => fv_mng::frame_count(&bytes),
-        Some("png") => fv_apng::frame_count(&bytes),
+        Some("png" | "apng") => fv_apng::frame_count(&bytes),
         Some("gif") => {
             let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
                 .map_err(|error| Error::Decode(error.to_string()))?;
@@ -305,6 +381,43 @@ pub fn load_page(path: &Path, page: usize, options: &LoadOptions) -> Result<Imag
     })?;
     let mut image = match extension(path).as_deref() {
         Some("tif" | "tiff") => load_tiff_page(&bytes, page)?,
+        Some("pdf") => {
+            let page = u32::try_from(page)
+                .map_err(|_| Error::Invalid("PDF page index exceeds u32".into()))?;
+            fv_pdf::PdfCodec.decode(
+                &bytes,
+                &DecodeOptions {
+                    path: path.to_string_lossy().into_owned(),
+                    page,
+                    allow_alpha: options.allow_alpha,
+                    background: options.background,
+                },
+            )?
+        }
+        Some("webp") => {
+            let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            let frame = decoder
+                .into_frames()
+                .nth(page)
+                .ok_or_else(|| Error::Invalid(format!("WebP page {} does not exist", page + 1)))?
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            let buffer = frame.into_buffer();
+            Image::new(buffer.width(), buffer.height(), buffer.into_raw())?
+        }
+        Some("heic" | "heif" | "hif") => {
+            let page = u32::try_from(page)
+                .map_err(|_| Error::Invalid("HEIF page index exceeds u32".into()))?;
+            fv_heif::HeifCodec.decode(
+                &bytes,
+                &DecodeOptions {
+                    path: path.to_string_lossy().into_owned(),
+                    page,
+                    allow_alpha: true,
+                    background: options.background,
+                },
+            )?
+        }
         Some("mng") => {
             let page = u32::try_from(page)
                 .map_err(|_| Error::Invalid("MNG page index exceeds u32".into()))?;
@@ -319,7 +432,7 @@ pub fn load_page(path: &Path, page: usize, options: &LoadOptions) -> Result<Imag
             )?
         }
         Some("gif") => load_gif_page(&bytes, page)?,
-        Some("png") => fv_apng::decode_frame(&bytes, page)?,
+        Some("png" | "apng") => fv_apng::decode_frame(&bytes, page)?,
         _ => {
             return Err(Error::Unsupported(format!(
                 "not a supported multipage input: {}",
@@ -482,19 +595,41 @@ fn load_gif_page(bytes: &[u8], page: usize) -> Result<Image> {
 
 pub fn frame_delay(path: &Path, page: usize) -> Result<Option<Duration>> {
     let format = extension(path);
-    if !matches!(format.as_deref(), Some("gif" | "mng" | "png")) {
+    if !matches!(
+        format.as_deref(),
+        Some("gif" | "mng" | "png" | "apng" | "webp")
+    ) {
         return Ok(None);
     }
     let bytes = fs::read(path).map_err(|source| Error::Io {
         path: path.to_owned(),
         source,
     })?;
+    if format.as_deref() == Some("webp") {
+        let decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        let frame = decoder
+            .into_frames()
+            .nth(page)
+            .ok_or_else(|| Error::Invalid(format!("WebP page {} does not exist", page + 1)))?
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        let (numerator, denominator) = frame.delay().numer_denom_ms();
+        if denominator == 0 {
+            return Err(Error::Decode(
+                "WebP frame delay has a zero denominator".into(),
+            ));
+        }
+        return Ok(Some(
+            Duration::from_millis(u64::from(numerator).div_ceil(u64::from(denominator)))
+                .max(Duration::from_millis(10)),
+        ));
+    }
     if format.as_deref() == Some("mng") {
         let page =
             u32::try_from(page).map_err(|_| Error::Invalid("MNG page index exceeds u32".into()))?;
         return fv_mng::frame_delay(&bytes, page);
     }
-    if format.as_deref() == Some("png") {
+    if matches!(format.as_deref(), Some("png" | "apng")) {
         return fv_apng::frame_delay(&bytes, page);
     }
     let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
@@ -537,6 +672,20 @@ fn require_images(images: &[Image]) -> Result<()> {
     }
 }
 
+#[cfg(test)]
+mod alpha_tests {
+    use super::*;
+
+    #[test]
+    fn pdf_rgb_composites_transparency_onto_white() {
+        let image = Image::new(2, 1, vec![255, 0, 0, 0, 128, 0, 0, 128]).unwrap();
+        assert_eq!(
+            rgb_pixels(&image).unwrap(),
+            vec![255, 255, 255, 191, 127, 127]
+        );
+    }
+}
+
 fn rgb_pixels(image: &Image) -> Result<Vec<u8>> {
     let length = (image.width() as usize)
         .checked_mul(image.height() as usize)
@@ -544,7 +693,10 @@ fn rgb_pixels(image: &Image) -> Result<Vec<u8>> {
         .ok_or_else(|| Error::Encode("PDF image size overflow".into()))?;
     let mut rgb = Vec::with_capacity(length);
     for pixel in image.as_rgba().chunks_exact(4) {
-        rgb.extend_from_slice(&pixel[..3]);
+        let alpha = u32::from(pixel[3]);
+        for channel in &pixel[..3] {
+            rgb.push(((u32::from(*channel) * alpha + 255 * (255 - alpha) + 127) / 255) as u8);
+        }
     }
     Ok(rgb)
 }
@@ -573,6 +725,39 @@ mod tests {
     }
 
     #[test]
+    fn page_selection_expands_ranges_and_rejects_invalid_pages() {
+        assert_eq!(
+            parse_page_selection("1,3-5,8", 8).unwrap(),
+            vec![1, 3, 4, 5, 8]
+        );
+        assert!(parse_page_selection("0", 2).is_err());
+        assert!(parse_page_selection("4-2", 5).is_err());
+        assert!(parse_page_selection("1,9", 5).is_err());
+        assert!(parse_page_selection("", 5).is_err());
+    }
+
+    #[test]
+    fn pdf_page_count_and_selection_work() {
+        let directory = temp_dir();
+        let path = directory.join("pages.pdf");
+        write_pdf(
+            &path,
+            &[
+                Image::solid(2, 1, [255, 0, 0, 255]).unwrap(),
+                Image::solid(3, 2, [0, 0, 255, 255]).unwrap(),
+            ],
+        )
+        .unwrap();
+        assert!(supports_multipage(&path));
+        assert_eq!(page_count(&path).unwrap(), 2);
+        let second = load_page(&path, 1, &LoadOptions::default()).unwrap();
+        assert_eq!(second.dimensions(), (3, 2));
+        assert_eq!(&second.as_rgba()[..4], &[0, 0, 255, 255]);
+        assert!(load_page(&path, 2, &LoadOptions::default()).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn tiff_contains_two_decodable_pages() {
         let directory = temp_dir();
         let path = directory.join("pages.tif");
@@ -590,6 +775,39 @@ mod tests {
         assert!(decoder.more_images());
         decoder.next_image().unwrap();
         assert_eq!(decoder.dimensions().unwrap(), (1, 3));
+        assert!(!decoder.more_images());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn multipage_ccitt_tiff_preserves_page_count() {
+        let directory = temp_dir();
+        let path = directory.join("ccitt-multi.tif");
+        let pages = vec![
+            Image::solid(16, 8, [0, 0, 0, 255]).unwrap(),
+            Image::solid(16, 8, [255, 255, 255, 255]).unwrap(),
+        ];
+        write_tiff_with_options(
+            &path,
+            &pages,
+            &fv_core::SaveOptions {
+                tiff_compression: fv_core::TiffCompression::CcittFax4,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let decoded = directory.join("decoded.tif");
+        let status = Command::new("tiffcp")
+            .args(["-c", "none"])
+            .arg(&path)
+            .arg(&decoded)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut decoder =
+            tiff::decoder::Decoder::new(Cursor::new(fs::read(&decoded).unwrap())).unwrap();
+        assert!(decoder.more_images());
+        decoder.next_image().unwrap();
         assert!(!decoder.more_images());
         fs::remove_dir_all(directory).unwrap();
     }
@@ -702,6 +920,22 @@ mod tests {
     }
 
     #[test]
+    fn animated_webp_pages_and_delays_are_available() {
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/animated.webp"));
+        assert!(supports_multipage(path));
+        assert_eq!(page_count(path).unwrap(), 2);
+        assert_eq!(
+            load_page(path, 0, &LoadOptions::default())
+                .unwrap()
+                .dimensions(),
+            (4, 4)
+        );
+        assert!(frame_delay(path, 0).unwrap().is_some());
+        assert!(frame_delay(path, 1).unwrap().is_some());
+        assert!(load_page(path, 2, &LoadOptions::default()).is_err());
+    }
+
+    #[test]
     fn gif_frame_delays_are_reported_in_milliseconds() {
         let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/animated.gif"));
         assert_eq!(
@@ -742,6 +976,37 @@ mod tests {
             .parse::<usize>()
             .unwrap();
         assert_eq!(&bytes[xref..xref + 4], b"xref");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn pdf_uses_dpi_for_physical_page_and_content_dimensions() {
+        let directory = temp_dir();
+        let path = directory.join("dpi.pdf");
+        let mut image = Image::solid(300, 600, [1, 2, 3, 255]).unwrap();
+        image.set_dpi(Some((300, 300)));
+        write_pdf(&path, &[image]).unwrap();
+        let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        assert!(text.contains("/MediaBox [0 0 72.000 144.000]"));
+        assert!(text.contains("72.000 0 0 144.000 0 0 cm"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn heif_sequence_pages_are_counted_and_extracted() {
+        let directory = temp_dir();
+        let path = directory.join("burst.heic");
+        fs::write(
+            &path,
+            include_bytes!("../../fv_heif/tests/multi-image-burst.heic"),
+        )
+        .unwrap();
+        assert!(supports_multipage(&path));
+        assert_eq!(page_count(&path).unwrap(), 4);
+        let primary = load_page(&path, 0, &LoadOptions::default()).unwrap();
+        let second = load_page(&path, 1, &LoadOptions::default()).unwrap();
+        assert_ne!(primary.as_rgba(), second.as_rgba());
+        assert!(load_page(&path, 4, &LoadOptions::default()).is_err());
         fs::remove_dir_all(directory).unwrap();
     }
 

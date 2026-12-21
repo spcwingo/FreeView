@@ -1,12 +1,14 @@
 mod bmp;
+mod plugin;
 #[cfg(not(windows))]
 mod process;
 #[cfg(windows)]
 mod windows;
 
 pub use bmp::{BmpImage, decode_bmp, encode_bmp, read_bmp, write_bmp};
+pub use plugin::{Plugin, load_plugins};
 #[cfg(not(windows))]
-pub use process::apply_filter_via_wine;
+pub use process::apply_filter_via_wibo;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -54,6 +56,12 @@ impl std::error::Error for Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl From<Error> for fv_core::Error {
+    fn from(error: Error) -> Self {
+        Self::Invalid(error.to_string())
+    }
+}
+
 /// Apply one Photoshop 8BF filter to an uncompressed 24-bit or 32-bit BMP.
 ///
 /// The filter's own Windows dialog is shown when it requests one. Cancellation
@@ -66,34 +74,27 @@ pub fn apply_filter(host: &Path, filter: &Path, input: &Path, output: &Path) -> 
 
 #[cfg(not(windows))]
 pub fn apply_filter(host: &Path, filter: &Path, input: &Path, output: &Path) -> Result<()> {
-    // Try to run via Wine if WINEPREFIX is set
-    if std::env::var("WINEPREFIX").is_ok() {
-        // Find wine binary
-        let wine = std::env::var("WINE").unwrap_or_else(|_| "wine".to_string());
-        let wine_path = Path::new(&wine);
-        // Find runner (fv_8bf.exe)
-        let runner = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.with_file_name("fv_8bf.exe").into_os_string().into_string().ok())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("fv_8bf.exe"));
-        
-        return crate::process::apply_filter_via_wine(
-            wine_path,
-            &runner,
-            host,
-            filter,
-            input,
-            output,
-        );
+    let wibo = std::env::var_os("FV_WIBO").unwrap_or_else(|| "wibo".into());
+    let runner = std::env::var_os("FV_8BF_RUNNER")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|path| path.with_file_name("fv_8bf.exe"))
+        });
+    let Some(runner) = runner else {
+        return Err(Error::Unsupported(
+            "set FV_8BF_RUNNER to the 32-bit Windows fv_8bf.exe runner".into(),
+        ));
+    };
+    if !runner.exists() {
+        return Err(Error::Unsupported(format!(
+            "32-bit Windows runner not found at {}; set FV_8BF_RUNNER",
+            runner.display()
+        )));
     }
-    
-    Err(Error::Unsupported(
-        "8BF filters require the Windows fv_8bf executable, directly or through Wine (set WINEPREFIX)".into(),
-    ))
+    crate::process::apply_filter_via_wibo(Path::new(&wibo), &runner, host, filter, input, output)
 }
-
-use std::path::PathBuf;
 
 pub fn run_from_args(arguments: impl IntoIterator<Item = OsString>) -> Result<()> {
     let arguments = arguments.into_iter().collect::<Vec<_>>();

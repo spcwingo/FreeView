@@ -2,7 +2,7 @@ use eframe::egui::Vec2;
 
 const MIN_ZOOM: f32 = 0.05;
 const MAX_ZOOM: f32 = 32.0;
-const ZOOM_STEP: f32 = 1.25;
+const DEFAULT_ZOOM_STEP: f32 = 1.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ZoomMode {
@@ -14,6 +14,9 @@ pub(crate) enum ZoomMode {
 pub(crate) struct Zoom {
     mode: ZoomMode,
     factor: f32,
+    step: f32,
+    fit_large: bool,
+    fit_small: bool,
 }
 
 impl Default for Zoom {
@@ -21,11 +24,33 @@ impl Default for Zoom {
         Self {
             mode: ZoomMode::Fit,
             factor: 1.0,
+            step: DEFAULT_ZOOM_STEP,
+            fit_large: true,
+            fit_small: false,
         }
     }
 }
 
 impl Zoom {
+    pub(crate) fn configure(&mut self, step: f32, fit_large: bool, fit_small: bool) {
+        self.step = if step.is_finite() && step > 1.0 {
+            step
+        } else {
+            DEFAULT_ZOOM_STEP
+        };
+        self.fit_large = fit_large;
+        self.fit_small = fit_small;
+    }
+
+    pub(crate) fn custom(&mut self, factor: f32) {
+        self.mode = ZoomMode::Manual;
+        self.factor = if factor.is_finite() {
+            factor.clamp(MIN_ZOOM, MAX_ZOOM)
+        } else {
+            1.0
+        };
+    }
+
     pub(crate) fn mode(&self) -> ZoomMode {
         self.mode
     }
@@ -45,12 +70,12 @@ impl Zoom {
 
     pub(crate) fn zoom_in(&mut self) {
         self.mode = ZoomMode::Manual;
-        self.factor = (self.factor * ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.factor = (self.factor * self.step).clamp(MIN_ZOOM, MAX_ZOOM);
     }
 
     pub(crate) fn zoom_out(&mut self) {
         self.mode = ZoomMode::Manual;
-        self.factor = (self.factor / ZOOM_STEP).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.factor = (self.factor / self.step).clamp(MIN_ZOOM, MAX_ZOOM);
     }
 
     pub(crate) fn zoom_in_from(&mut self, displayed_scale: f32) {
@@ -77,20 +102,20 @@ impl Zoom {
 
         match self.mode() {
             ZoomMode::Fit => {
-                let fitted = fit_size(image, available);
-                (fitted, fitted.x / image.x)
+                let fitted_scale = (available.x / image.x).min(available.y / image.y);
+                let scale = if (fitted_scale < 1.0 && self.fit_large)
+                    || (fitted_scale > 1.0 && self.fit_small)
+                    || fitted_scale == 1.0
+                {
+                    fitted_scale
+                } else {
+                    1.0
+                };
+                (image * scale, scale)
             }
             ZoomMode::Manual => (image * self.factor, self.factor),
         }
     }
-}
-
-/// Scales arbitrary content into a bounding box without changing its aspect ratio.
-pub(crate) fn fit_size(content: Vec2, bounds: Vec2) -> Vec2 {
-    if content.x <= 0.0 || content.y <= 0.0 || bounds.x <= 0.0 || bounds.y <= 0.0 {
-        return Vec2::ZERO;
-    }
-    content * (bounds.x / content.x).min(bounds.y / content.y)
 }
 
 #[cfg(test)]
@@ -118,10 +143,29 @@ mod tests {
 
     #[test]
     fn fit_can_enlarge_and_uses_the_tighter_constraint() {
-        let zoom = Zoom::default();
+        let mut zoom = Zoom::default();
+        zoom.configure(1.25, true, true);
         let (size, scale) = zoom.layout(Vec2::new(100.0, 50.0), Vec2::new(300.0, 100.0));
         assert_vec2_eq(size, Vec2::new(200.0, 100.0));
         assert_eq!(scale, 2.0);
+    }
+
+    #[test]
+    fn fit_policy_can_preserve_small_images_without_enlarging() {
+        let zoom = Zoom::default();
+        let (size, scale) = zoom.layout(Vec2::new(100.0, 50.0), Vec2::new(300.0, 100.0));
+        assert_vec2_eq(size, Vec2::new(100.0, 50.0));
+        assert_eq!(scale, 1.0);
+    }
+
+    #[test]
+    fn configured_zoom_step_is_used() {
+        let mut zoom = Zoom::default();
+        zoom.configure(2.0, true, false);
+        zoom.zoom_in();
+        assert_eq!(zoom.factor(), 2.0);
+        zoom.zoom_out();
+        assert_eq!(zoom.factor(), 1.0);
     }
 
     #[test]
@@ -178,6 +222,5 @@ mod tests {
             assert_eq!(size, Vec2::ZERO);
             assert_eq!(scale, 0.0);
         }
-        assert_eq!(fit_size(Vec2::ZERO, Vec2::new(10.0, 10.0)), Vec2::ZERO);
     }
 }

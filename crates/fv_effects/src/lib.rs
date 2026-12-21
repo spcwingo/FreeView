@@ -1,4 +1,15 @@
 use fv_core::{Error, Image, Result};
+mod color;
+mod geometry;
+mod spatial;
+mod tone;
+mod transform;
+
+pub use color::decrease_color_depth;
+pub use geometry::{Point, canvas_size, lens_correction, perspective_correction, rotate};
+pub use spatial::{noise_reduction, smart_blur, unsharp_mask};
+pub use tone::{Levels, color_balance, curves, levels, red_eye_correction};
+pub use transform::{TextWatermark, Transform, WatermarkAnchor, apply_transforms};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Effect {
@@ -144,6 +155,24 @@ pub fn auto_contrast(image: &Image) -> Image {
         }
     }
     output
+}
+
+pub fn rgb_factor(image: &Image, red: f64, green: f64, blue: f64) -> Result<Image> {
+    if [red, green, blue]
+        .iter()
+        .any(|factor| !factor.is_finite() || *factor < 0.0)
+    {
+        return Err(Error::Invalid(
+            "RGB factors must be finite and nonnegative".into(),
+        ));
+    }
+    let mut output = image.clone();
+    for pixel in output.as_rgba_mut().chunks_exact_mut(4) {
+        for (channel, factor) in [red, green, blue].iter().enumerate() {
+            pixel[channel] = (pixel[channel] as f64 * factor).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Ok(output)
 }
 
 pub fn swap_colors(image: &Image, mode: SwapColors) -> Image {
@@ -497,6 +526,18 @@ mod tests {
             &[128, 128, 128, 77, 128, 128, 128, 201]
         );
         assert_eq!(gamma(&image(), 1.0).unwrap(), image());
+    }
+
+    #[test]
+    fn rgb_factor_validates_scales_and_preserves_alpha() {
+        let source = Image::new(1, 1, vec![10, 20, 200, 77]).unwrap();
+        assert_eq!(
+            rgb_factor(&source, 2.0, 0.5, 2.0).unwrap().as_rgba(),
+            &[20, 10, 255, 77]
+        );
+        assert_eq!(rgb_factor(&source, 1.0, 1.0, 1.0).unwrap(), source);
+        assert!(rgb_factor(&source, -1.0, 1.0, 1.0).is_err());
+        assert!(rgb_factor(&source, f64::NAN, 1.0, 1.0).is_err());
     }
 
     #[test]

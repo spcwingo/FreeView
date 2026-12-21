@@ -56,11 +56,6 @@ impl Default for JpegOptions {
 fv_plugin_api::export_get_plugin_info!("JPG JPEG");
 
 pub fn transform(path: &Path, options: &JpegOptions) -> Result<()> {
-    if options.update_exif_thumbnail {
-        return Err(Error::Unsupported(
-            "updating the embedded EXIF thumbnail is not implemented".into(),
-        ));
-    }
     if options.marker_option > 2 || options.dpi == 0 {
         return Err(Error::Invalid("invalid JPEG transformation options".into()));
     }
@@ -152,6 +147,10 @@ pub fn transform(path: &Path, options: &JpegOptions) -> Result<()> {
         source,
     })?;
     replace_file(&output, path)?;
+    if options.update_exif_thumbnail {
+        let image = fv_core::load(path)?;
+        fv_metadata::thumbnail::update(path, Some(&image))?;
+    }
     if options.current_date {
         set_modified_time(path, SystemTime::now())?;
     } else if options.exif_date
@@ -420,20 +419,19 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_thumbnail_update_preserves_original() {
+    fn thumbnail_update_embeds_a_jpeg_thumbnail() {
         let path = temp_file();
-        let original = fs::read(&path).unwrap();
-        assert!(
-            transform(
-                &path,
-                &JpegOptions {
-                    update_exif_thumbnail: true,
-                    ..JpegOptions::default()
-                }
-            )
-            .is_err()
-        );
-        assert_eq!(fs::read(&path).unwrap(), original);
+        transform(
+            &path,
+            &JpegOptions {
+                update_exif_thumbnail: true,
+                ..JpegOptions::default()
+            },
+        )
+        .unwrap();
+        let thumbnail = fv_metadata::thumbnail::read(&path).unwrap().unwrap();
+        assert!(thumbnail.starts_with(&[0xff, 0xd8]));
+        assert!(fv_core::load(&path).is_ok());
         fs::remove_file(path).unwrap();
     }
 

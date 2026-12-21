@@ -20,6 +20,7 @@ use fv_plugin_api::Codec;
 fv_plugin_api::export_get_plugin_info!("PCX QOI XBM XPM WBMP ECW SID");
 
 pub fn codecs() -> Vec<Box<dyn Codec>> {
+    #[cfg_attr(not(feature = "mrsid"), allow(unused_mut))]
     let mut codecs: Vec<Box<dyn Codec>> = vec![
         Box::new(EcwCodec),
         Box::new(PcxCodec),

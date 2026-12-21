@@ -12,10 +12,13 @@ fv_metadata.workspace = true
 fv_jpeg.workspace = true
 fv_capture.workspace = true
 fv_slideshow.workspace = true
+fv_print.workspace = true
 fv_plugin_api.workspace = true
 fv_formats.workspace = true
 fv_effects.workspace = true
 fv_gui.workspace = true
+fv_settings.workspace = true
+fv_scan.workspace = true
 glob.workspace = true
 fv_plugins = { workspace = true, optional = true }
 

@@ -1,4 +1,4 @@
-use fv_slideshow::{SlideshowOptions, create_standalone};
+use fv_slideshow::{SlideshowOptions, Transition, create_standalone};
 use std::path::PathBuf;
 
 fn main() {
@@ -28,6 +28,8 @@ fn run() -> fv_core::Result<()> {
             interval_ms,
             fullscreen,
             close_after,
+            transition: Transition::None,
+            transition_duration_ms: 1000,
         },
     )
 }

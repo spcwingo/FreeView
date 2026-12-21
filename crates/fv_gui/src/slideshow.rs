@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 pub(crate) struct Slideshow {
     interval: Duration,
     deadline: Option<Instant>,
+    last_advance: Option<Instant>,
+    total_elapsed: Duration,
 }
 
 impl Default for Slideshow {
@@ -12,6 +14,8 @@ impl Default for Slideshow {
         Self {
             interval: Duration::from_secs(3),
             deadline: None,
+            last_advance: None,
+            total_elapsed: Duration::ZERO,
         }
     }
 }
@@ -32,8 +36,11 @@ impl Slideshow {
     pub(crate) fn toggle(&mut self, now: Instant) -> bool {
         if self.enabled() {
             self.deadline = None;
+            self.last_advance = None;
         } else {
             self.deadline = Some(now + self.interval);
+            self.total_elapsed = Duration::ZERO;
+            self.last_advance = Some(now);
         }
         self.enabled()
     }
@@ -54,7 +61,20 @@ impl Slideshow {
             return false;
         }
         self.deadline = Some(now + self.interval);
+        self.observe_manual_advance(now);
         true
+    }
+
+    pub(crate) fn total_elapsed(&self) -> Duration {
+        self.total_elapsed
+    }
+
+    pub(crate) fn observe_manual_advance(&mut self, now: Instant) {
+        if let Some(last) = self.last_advance.replace(now) {
+            self.total_elapsed = self
+                .total_elapsed
+                .saturating_add(now.saturating_duration_since(last));
+        }
     }
 }
 
@@ -118,5 +138,20 @@ mod tests {
         assert!(!slideshow.toggle(start + Duration::from_secs(1)));
         assert_eq!(slideshow.deadline(), None);
         assert!(!slideshow.poll(start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn tracks_manual_and_automatic_elapsed_time() {
+        let start = Instant::now();
+        let mut slideshow = Slideshow::default();
+        slideshow.toggle(start);
+        slideshow.observe_manual_advance(start + Duration::from_secs(2));
+        slideshow.observe_manual_advance(start + Duration::from_secs(5));
+        assert_eq!(slideshow.total_elapsed(), Duration::from_secs(5));
+        assert!(slideshow.poll(start + Duration::from_secs(5)));
+        assert_eq!(slideshow.total_elapsed(), Duration::from_secs(5));
+        slideshow.toggle(start + Duration::from_secs(5));
+        slideshow.toggle(start + Duration::from_secs(10));
+        assert_eq!(slideshow.total_elapsed(), Duration::ZERO);
     }
 }

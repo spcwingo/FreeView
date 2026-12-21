@@ -56,8 +56,16 @@ pub unsafe fn write_legacy_info(
     let version_cstr = std::ffi::CString::new(version_bytes).unwrap_or_default();
     let format_cstr = std::ffi::CString::new(format_bytes).unwrap_or_default();
     unsafe {
-        std::ptr::copy_nonoverlapping(version_cstr.as_ptr(), version, version_cstr.as_bytes_with_nul().len());
-        std::ptr::copy_nonoverlapping(format_cstr.as_ptr(), formats, format_cstr.as_bytes_with_nul().len());
+        std::ptr::copy_nonoverlapping(
+            version_cstr.as_ptr(),
+            version,
+            version_cstr.as_bytes_with_nul().len(),
+        );
+        std::ptr::copy_nonoverlapping(
+            format_cstr.as_ptr(),
+            formats,
+            format_cstr.as_bytes_with_nul().len(),
+        );
     }
 }
 

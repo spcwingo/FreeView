@@ -1,0 +1,4 @@
+[Thumbnailer Entry]
+TryExec=freeview
+Exec=freeview /thumbnail=%s /convert=%o %i
+MimeType=application/pdf;image/avif;image/bmp;image/gif;image/heic;image/jpeg;image/jxl;image/png;image/tiff;image/webp;image/x-dcx;image/x-dicom;image/x-exr;image/x-hdr;image/x-ico;image/x-jpeg;image/x-pcx;image/x-png;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-tga;image/x-xcf;

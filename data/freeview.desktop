@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FreeView
+Comment=Fast image viewer with native plugin support
+TryExec=freeview
+Exec=freeview %F
+Icon=freeview
+Terminal=false
+Categories=Graphics;Viewer;RasterGraphics;2DGraphics;
+MimeType=application/pdf;image/avif;image/bmp;image/gif;image/heic;image/jpeg;image/jxl;image/png;image/tiff;image/webp;image/x-dcx;image/x-dicom;image/x-exr;image/x-hdr;image/x-ico;image/x-jpeg;image/x-pcx;image/x-png;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/x-tga;image/x-xcf;
+StartupNotify=true
+Keywords=image;photo;picture;viewer;graphics;

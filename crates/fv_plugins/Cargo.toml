@@ -9,9 +9,13 @@ fv_core.workspace = true
 fv_plugin_api.workspace = true
 fv_effects.workspace = true
 fv_8bf.workspace = true
+dirs = "5"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [features]
 default = []
 8bf = ["fv_8bf/8bf"]
-filter-factory = ["fv_8bf/8bf"]
+filter-factory = []
 image-filters = []

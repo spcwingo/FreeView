@@ -82,12 +82,20 @@ impl Ffvm {
     fn parse_func(data: &[u8]) -> Result<HashMap<String, u16>, String> {
         let mut map = HashMap::new();
         let text = String::from_utf16(
-            &data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()
-        ).map_err(|e| format!("FUNC UTF-16 decode error: {}", e))?;
+            &data
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| format!("FUNC UTF-16 decode error: {}", e))?;
 
         // Split into 6-char entries
         for (idx, chunk) in text.chars().collect::<Vec<_>>().chunks(6).enumerate() {
-            let name: String = chunk.iter().collect::<String>().trim_end_matches('\0').to_string();
+            let name: String = chunk
+                .iter()
+                .collect::<String>()
+                .trim_end_matches('\0')
+                .to_string();
             if !name.is_empty() {
                 map.insert(name, idx as u16);
             }
@@ -102,17 +110,25 @@ impl Ffvm {
         while i < data.len() {
             // Find null-terminated name
             let start = i;
-            while i < data.len() && data[i] != 0 { i += 1; }
-            if i == start { break; }
+            while i < data.len() && data[i] != 0 {
+                i += 1;
+            }
+            if i == start {
+                break;
+            }
             let name = String::from_utf8_lossy(&data[start..i]).to_string();
             i += 1; // skip null terminator
-            if i + 4 > data.len() { break; }
-            let flags = u16::from_le_bytes([data[i], data[i+1]]);
+            if i + 4 > data.len() {
+                break;
+            }
+            let flags = u16::from_le_bytes([data[i], data[i + 1]]);
             i += 2;
-            let code_len = u16::from_le_bytes([data[i], data[i+1]]) as usize;
+            let code_len = u16::from_le_bytes([data[i], data[i + 1]]) as usize;
             i += 2;
-            if code_len > data.len() - i { break; }
-            let code = data[i..i+code_len].to_vec();
+            if code_len > data.len() - i {
+                break;
+            }
+            let code = data[i..i + code_len].to_vec();
             i += code_len;
             map.insert(name, Operation { flags, code });
         }
@@ -130,21 +146,29 @@ impl Ffvm {
         let default = i16::from_le_bytes([data[6], data[7]]);
 
         let mut params = vec![Parameter {
-            handle, min, max, default, name: String::new(),
+            handle,
+            min,
+            max,
+            default,
+            name: String::new(),
         }];
 
         // Parse remaining as null-terminated strings (parameter names)
         let mut i = 8;
         while i < data.len() {
             let start = i;
-            while i < data.len() && data[i] != 0 { i += 1; }
+            while i < data.len() && data[i] != 0 {
+                i += 1;
+            }
             if i > start {
                 let name = String::from_utf8_lossy(&data[start..i]).to_string();
                 if let Some(p) = params.last_mut() {
                     p.name = name;
                 }
             }
-            while i < data.len() && data[i] == 0 { i += 1; }
+            while i < data.len() && data[i] == 0 {
+                i += 1;
+            }
         }
         Ok(params)
     }
@@ -153,11 +177,19 @@ impl Ffvm {
     fn parse_synm(data: &[u8]) -> Result<HashMap<String, u16>, String> {
         let mut map = HashMap::new();
         let text = String::from_utf16(
-            &data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()
-        ).map_err(|e| format!("SYNM UTF-16 decode error: {}", e))?;
+            &data
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| format!("SYNM UTF-16 decode error: {}", e))?;
 
         for (idx, chunk) in text.chars().collect::<Vec<_>>().chunks(6).enumerate() {
-            let name: String = chunk.iter().collect::<String>().trim_end_matches('\0').to_string();
+            let name: String = chunk
+                .iter()
+                .collect::<String>()
+                .trim_end_matches('\0')
+                .to_string();
             if !name.is_empty() {
                 map.insert(name, idx as u16);
             }
@@ -214,27 +246,85 @@ impl Ffvm {
     pub fn execute_function(&mut self, name: &str) -> Result<(), String> {
         match name {
             // Arithmetic
-            "add" => { let b = self.pop(); let a = self.pop(); self.push(a + b); }
-            "sub" => { let b = self.pop(); let a = self.pop(); self.push(a - b); }
-            "dif" => { let b = self.pop(); let a = self.pop(); self.push((a - b).abs()); }
-            "mul" => { let b = self.pop(); let a = self.pop(); self.push(a * b); }
-            "div" => { let b = self.pop(); let a = self.pop(); self.push(if b != 0.0 { a / b } else { 0.0 }); }
-            "abs" => { let a = self.pop(); self.push(a.abs()); }
-            "min" => { let b = self.pop(); let a = self.pop(); self.push(a.min(b)); }
-            "max" => { let b = self.pop(); let a = self.pop(); self.push(a.max(b)); }
+            "add" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a + b);
+            }
+            "sub" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a - b);
+            }
+            "dif" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push((a - b).abs());
+            }
+            "mul" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a * b);
+            }
+            "div" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(if b != 0.0 { a / b } else { 0.0 });
+            }
+            "abs" => {
+                let a = self.pop();
+                self.push(a.abs());
+            }
+            "min" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a.min(b));
+            }
+            "max" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a.max(b));
+            }
 
             // Trigonometric
-            "sin" => { let a = self.pop(); self.push(a.sin()); }
-            "cos" => { let a = self.pop(); self.push(a.cos()); }
-            "tan" => { let a = self.pop(); self.push(a.tan()); }
-            "atn" | "atan" => { let a = self.pop(); self.push(a.atan()); }
+            "sin" => {
+                let a = self.pop();
+                self.push(a.sin());
+            }
+            "cos" => {
+                let a = self.pop();
+                self.push(a.cos());
+            }
+            "tan" => {
+                let a = self.pop();
+                self.push(a.tan());
+            }
+            "atn" | "atan" => {
+                let a = self.pop();
+                self.push(a.atan());
+            }
 
             // Other math
-            "sqr" => { let a = self.pop(); self.push(a * a); }
-            "sqrt" => { let a = self.pop(); self.push(if a >= 0.0 { a.sqrt() } else { 0.0 }); }
-            "rnd" => { let a = self.pop(); self.push(rand::random::<f32>() * a); }
-            "rst" => { let a = self.pop(); self.push((a * 255.0).round() / 255.0); }
-            "ctl" => { let a = self.pop(); self.push(a.clamp(0.0, 255.0)); }
+            "sqr" => {
+                let a = self.pop();
+                self.push(a * a);
+            }
+            "sqrt" => {
+                let a = self.pop();
+                self.push(if a >= 0.0 { a.sqrt() } else { 0.0 });
+            }
+            "rnd" => {
+                let a = self.pop();
+                self.push(rand::random::<f32>() * a);
+            }
+            "rst" => {
+                let a = self.pop();
+                self.push((a * 255.0).round() / 255.0);
+            }
+            "ctl" => {
+                let a = self.pop();
+                self.push(a.clamp(0.0, 255.0));
+            }
 
             // Channel access
             "r" | "g" | "b" | "a" | "c" | "i" | "u" | "v" => {
@@ -249,12 +339,23 @@ impl Ffvm {
             }
 
             // Value/constant
-            "val" => { let a = self.pop(); self.push(a); }
+            "val" => {
+                let a = self.pop();
+                self.push(a);
+            }
 
             // Pixel source/destination
-            "src" => { self.push(self.reg_read("src")); }
-            "dst" | "cnv" => { self.push(self.reg_read("dst")); }
-            "map" => { let b = self.pop(); let a = self.pop(); self.push(a + b); } // placeholder
+            "src" => {
+                self.push(self.reg_read("src"));
+            }
+            "dst" | "cnv" => {
+                self.push(self.reg_read("dst"));
+            }
+            "map" => {
+                let b = self.pop();
+                let a = self.pop();
+                self.push(a + b);
+            } // placeholder
 
             // Color space conversions
             "c2d" => { /* RGB->HSV placeholder */ }
@@ -262,7 +363,11 @@ impl Ffvm {
             "r2x" | "r2y" => { /* placeholder */ }
 
             // Put pixel
-            "put" => { let _ = self.pop(); let a = self.pop(); self.reg_write("dst", a); }
+            "put" => {
+                let _ = self.pop();
+                let a = self.pop();
+                self.reg_write("dst", a);
+            }
 
             // Min/max tracking
             "xmin" | "ymin" | "zmin" | "rmin" | "tmin" => { /* tracking */ }
@@ -315,7 +420,12 @@ pub unsafe extern "C" fn FilterFactoryEntry(
     synm_data: *const u8,
     synm_len: u32,
 ) -> i32 {
-    if image_data.is_null() || func_data.is_null() || oper_data.is_null() || parm_data.is_null() || synm_data.is_null() {
+    if image_data.is_null()
+        || func_data.is_null()
+        || oper_data.is_null()
+        || parm_data.is_null()
+        || synm_data.is_null()
+    {
         return -1;
     }
 
@@ -332,7 +442,8 @@ pub unsafe extern "C" fn FilterFactoryEntry(
     vm.begin_image(width, height);
 
     // Process each pixel
-    let pixels = unsafe { std::slice::from_raw_parts_mut(image_data, width as usize * height as usize * 4) };
+    let pixels =
+        unsafe { std::slice::from_raw_parts_mut(image_data, width as usize * height as usize * 4) };
     for y in 0..height {
         for x in 0..width {
             vm.set_pixel(x, y);
@@ -412,11 +523,12 @@ mod tests {
     #[test]
     fn test_ff_vm_with_extracted_scripts() {
         use std::fs;
-        
+
         // Load the extracted scripts
-        let func_hex = fs::read_to_string("/home/jonathan/freeview-rust/ff-scripts/3DMaker_hex.json").unwrap();
+        let func_hex =
+            fs::read_to_string("/home/jonathan/freeview-rust/ff-scripts/3DMaker_hex.json").unwrap();
         let scripts: serde_json::Value = serde_json::from_str(&func_hex).unwrap();
-        
+
         let func_bytes = hex::decode(scripts["FUNC_16000"].as_str().unwrap()).unwrap();
         let oper_bytes = hex::decode(scripts["OPER_16000"].as_str().unwrap()).unwrap();
         let parm_bytes = hex::decode(scripts["PARM_16"].as_str().unwrap()).unwrap();
@@ -437,7 +549,12 @@ mod tests {
 
         // List some operations
         for (name, op) in vm.operations.iter().take(10) {
-            println!("  Oper: {} (flags=0x{:04x}, code_len={})", name, op.flags, op.code.len());
+            println!(
+                "  Oper: {} (flags=0x{:04x}, code_len={})",
+                name,
+                op.flags,
+                op.code.len()
+            );
         }
 
         // List symbols

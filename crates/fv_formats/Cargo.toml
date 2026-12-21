@@ -15,6 +15,10 @@ ecw = ["fv_plugin_api/ecw"]
 [dependencies]
 fv_core.workspace = true
 fv_plugin_api.workspace = true
+ecw2tiff = { git = "https://github.com/itamarwe/ecw2tiff.git", default-features = false }
+
+[dev-dependencies]
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Memory", "Win32_System_LibraryLoader"] }

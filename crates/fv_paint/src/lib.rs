@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 
 mod text;
 
-pub use text::{TextFontFamily, TextStyle, draw_text};
+pub use text::{TextFontFamily, TextStyle, draw_text, measure_text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Brush {

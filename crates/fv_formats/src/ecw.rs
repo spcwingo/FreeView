@@ -1,3 +1,4 @@
+use ecw2tiff::codec::{EcwImage, Window};
 use fv_core::{Error, Image, Result};
 use fv_plugin_api::{Codec, DecodeOptions};
 use std::path::Path;
@@ -13,171 +14,116 @@ impl Codec for EcwCodec {
         "ECW"
     }
 
-    fn decode(&self, _input: &[u8], _options: &DecodeOptions) -> Result<Image> {
-        #[cfg(feature = "ecw")]
-        {
-            let path = std::path::Path::new(&_options.path).to_path_buf();
-            decode_ecw(&path)
+    fn decode(&self, _input: &[u8], options: &DecodeOptions) -> Result<Image> {
+        if options.page != 0 {
+            return Err(Error::Unsupported("ECW contains one raster image".into()));
         }
-        #[cfg(not(feature = "ecw"))]
-        {
-            Err(Error::Unsupported("ECW support not compiled. Enable 'ecw' feature.".into()))
+        let path = Path::new(&options.path);
+        let ecw = EcwImage::open(path).map_err(|error| Error::Decode(error.to_string()))?;
+        let info = ecw.info();
+        if info.width == 0 || info.height == 0 {
+            return Err(Error::Decode("ECW image has zero dimensions".into()));
         }
-    }
-}
-
-#[cfg(all(windows, feature = "ecw"))]
-mod ecw_win {
-    use super::*;
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::*;
-    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn FreeLibrary(module: HMODULE) -> i32;
-    }
-
-    type NCSError = i32;
-    type NCSFileView = *mut std::ffi::c_void;
-    type NCSFileInfo = *mut std::ffi::c_void;
-
-    const NCS_SUCCESS: i32 = 0;
-    const NCSCFG_RESILIENT_DECODING: i32 = 2;
-
-    unsafe extern "C" {
-        fn NCSInit() -> NCSError;
-        fn NCSShutdown() -> NCSError;
-        fn NCSSetConfig(config: i32, value: i32) -> NCSError;
-        fn NCSOpenFileViewA(fileView: *mut NCSFileView, filename: *const u8) -> NCSError;
-        fn NCSGetViewFileInfo(
-            fileView: NCSFileView,
-            fileInfo: *mut NCSFileInfo,
-        ) -> NCSError;
-        fn NCSFreeFileInfo(fileInfo: NCSFileInfo) -> NCSError;
-        fn NCSCloseFileView(fileView: NCSFileView) -> NCSError;
-        fn NCSReadFileView(
-            fileView: NCSFileView,
-            dst: *mut u8,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            level: i32,
-        ) -> NCSError;
-    }
-
-    struct EcwLibrary {
-        module: HMODULE,
-    }
-
-    impl EcwLibrary {
-        fn load() -> Result<Self> {
-            let paths = [
-                "NCSUtil.dll",
-                "Plugins/ECW/NCSUtil.dll",
-                "C:/Program Files/IrfanView/Plugins/ECW/NCSUtil.dll",
-                "C:/Program Files/FreeView/Plugins/ECW/NCSUtil.dll",
-            ];
-
-            for path in paths {
-                let wide: Vec<u16> = std::ffi::OsStr::new(path)
-                    .encode_wide()
-                    .chain(Some(0))
-                    .collect();
-                let module = unsafe { LoadLibraryW(wide.as_ptr()) };
-                if !module.is_null() {
-                    return Ok(Self { module });
+        let channels = info.channels();
+        if !matches!(channels, 1 | 3 | 4) {
+            return Err(Error::Unsupported(format!(
+                "ECW channel count {channels} is unsupported"
+            )));
+        }
+        let window = Window {
+            x0: 0,
+            y0: 0,
+            x1: info.width - 1,
+            y1: info.height - 1,
+            out_width: info.width,
+            out_height: info.height,
+        };
+        let mut rows = ecw
+            .rows(window, 0, info.height)
+            .map_err(|error| Error::Decode(error.to_string()))?;
+        let row_bytes = info.width as usize * channels;
+        let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
+        let mut row = vec![0_u8; row_bytes];
+        for _ in 0..info.height {
+            rows.read_row(&mut row)
+                .map_err(|error| Error::Decode(error.to_string()))?;
+            for source in row.chunks_exact(channels) {
+                match channels {
+                    1 => {
+                        rgba.extend_from_slice(&[source[0], source[0], source[0], 255]);
+                    }
+                    3 => rgba.extend_from_slice(&[source[0], source[1], source[2], 255]),
+                    4 => rgba.extend_from_slice(source),
+                    _ => unreachable!(),
                 }
             }
-            Err(Error::Unsupported(
-                "ECW SDK (NCSUtil.dll) not found. Install ERDAS ECW SDK.".into(),
-            ))
         }
-    }
-
-    impl Drop for EcwLibrary {
-        fn drop(&mut self) {
-            if !self.module.is_null() {
-                unsafe { FreeLibrary(self.module) };
+        let mut image = Image::new(info.width, info.height, rgba)?;
+        if !options.allow_alpha {
+            for pixel in image.as_rgba_mut().chunks_exact_mut(4) {
+                let alpha = u32::from(pixel[3]);
+                let source = [pixel[0], pixel[1], pixel[2]];
+                for (channel, value) in pixel.iter_mut().enumerate().take(3) {
+                    *value = ((u32::from(source[channel]) * alpha
+                        + u32::from(options.background[channel]) * (255 - alpha)
+                        + 127)
+                        / 255) as u8;
+                }
+                pixel[3] = 255;
             }
         }
+        Ok(image)
     }
-
-    struct EcwSdk;
-
-    impl Drop for EcwSdk {
-        fn drop(&mut self) {
-            unsafe { NCSShutdown() };
-        }
-    }
-
-    pub fn decode_ecw(path: &Path) -> Result<Image> {
-        let _library = EcwLibrary::load()?;
-        let _sdk = EcwSdk;
-        let status = unsafe { NCSInit() };
-        if status != NCS_SUCCESS {
-            return Err(Error::Decode(format!("ECW init failed: {status}")));
-        }
-        unsafe { NCSSetConfig(NCSCFG_RESILIENT_DECODING, 1) };
-
-        let path_bytes: Vec<u8> = path.to_string_lossy().as_bytes().iter().copied().chain(Some(0)).collect();
-
-        let mut file_view: NCSFileView = std::ptr::null_mut();
-        let status = unsafe { NCSOpenFileViewA(&mut file_view, path_bytes.as_ptr()) };
-        if status != NCS_SUCCESS {
-            return Err(Error::Decode(format!("ECW open failed: {status}")));
-        }
-        if file_view.is_null() {
-            return Err(Error::Decode("ECW open returned null file view".into()));
-        }
-
-        let mut file_info: NCSFileInfo = std::ptr::null_mut();
-        let status = unsafe { NCSGetViewFileInfo(file_view, &mut file_info) };
-        if status != NCS_SUCCESS {
-            unsafe { NCSCloseFileView(file_view) };
-            return Err(Error::Decode(format!("ECW get file info failed: {status}")));
-        }
-
-        unsafe { NCSFreeFileInfo(file_info) };
-        unsafe { NCSCloseFileView(file_view) };
-        Err(Error::Unsupported("Full ECW decoding not implemented".into()))
-    }
-}
-
-#[cfg(all(windows, feature = "ecw"))]
-use ecw_win::decode_ecw;
-
-#[cfg(not(all(windows, feature = "ecw")))]
-#[allow(dead_code)]
-fn decode_ecw(_path: &Path) -> Result<Image> {
-    Err(Error::Unsupported("ECW decoding requires Windows + ecw feature".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fv_plugin_api::DecodeOptions;
+    use sha2::{Digest, Sha256};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn test_ecw_codec_name() {
-        let codec = EcwCodec;
-        assert_eq!(codec.name(), "ECW");
-        assert_eq!(codec.formats(), "ECW");
+    fn decodes_synthetic_ecw_with_expected_luminance() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path =
+            std::env::temp_dir().join(format!("freeview-ecw-{}-{nonce}.ecw", std::process::id()));
+        std::fs::write(&path, include_bytes!("../tests/synth_grey.ecw")).unwrap();
+        let options = DecodeOptions {
+            path: path.to_string_lossy().into_owned(),
+            ..DecodeOptions::default()
+        };
+        let image = EcwCodec.decode(&[], &options).unwrap();
+        assert_eq!(image.dimensions(), (300, 201));
+        let luminance = image
+            .as_rgba()
+            .chunks_exact(4)
+            .map(|pixel| {
+                assert_eq!(pixel[0], pixel[1]);
+                assert_eq!(pixel[1], pixel[2]);
+                assert_eq!(pixel[3], 255);
+                pixel[0]
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&luminance)),
+            "c1b6c001be14b3203f70b3f6a9bcb2fe1c186bcce6e58d9ccdd375c494e9f27c"
+        );
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
-    fn test_ecw_codec_decode_requires_feature() {
-        let codec = EcwCodec;
-        let options = DecodeOptions::default();
-        let result = codec.decode(b"", &options);
-        #[cfg(feature = "ecw")]
-        {
-            assert!(result.is_err());
-        }
-        #[cfg(not(feature = "ecw"))]
-        {
-            assert!(matches!(result, Err(Error::Unsupported(_))));
-        }
+    fn invalid_ecw_is_rejected() {
+        let path =
+            std::env::temp_dir().join(format!("freeview-invalid-{}.ecw", std::process::id()));
+        std::fs::write(&path, b"not ECW").unwrap();
+        let options = DecodeOptions {
+            path: path.to_string_lossy().into_owned(),
+            ..DecodeOptions::default()
+        };
+        assert!(EcwCodec.decode(&[], &options).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 }

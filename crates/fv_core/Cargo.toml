@@ -6,4 +6,9 @@ publish.workspace = true
 
 [dependencies]
 image.workspace = true
+jpeg-decoder = "0.3.2"
+memmap2 = "0.9.12"
+rayon = "1.12.0"
 thiserror.workspace = true
+tiff = "0.10"
+libloading = "0.8"

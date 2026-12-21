@@ -7,6 +7,11 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 pub struct PdfCodec;
 
+pub fn page_count(input: &[u8]) -> Result<usize> {
+    let pdf = Pdf::new(input.to_vec()).map_err(|error| Error::Decode(format!("{error:?}")))?;
+    Ok(pdf.pages().len())
+}
+
 impl Codec for PdfCodec {
     fn name(&self) -> &'static str {
         "PDF"
@@ -71,7 +76,8 @@ mod tests {
         let second = PdfCodec
             .decode(
                 &bytes,
-                &DecodeOptions { path: String::new(),
+                &DecodeOptions {
+                    path: String::new(),
                     page: 1,
                     ..DecodeOptions::default()
                 },
@@ -85,7 +91,8 @@ mod tests {
             PdfCodec
                 .decode(
                     &bytes,
-                    &DecodeOptions { path: String::new(),
+                    &DecodeOptions {
+                        path: String::new(),
                         page: 2,
                         ..DecodeOptions::default()
                     }

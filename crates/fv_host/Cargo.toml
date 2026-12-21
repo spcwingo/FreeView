@@ -20,6 +20,7 @@ fv_djvu.workspace = true
 fv_flif.workspace = true
 fv_jpegls.workspace = true
 fv_hdp.workspace = true
+fv_heif.workspace = true
 fv_wsq.workspace = true
 fv_camraw.workspace = true
 fv_cad.workspace = true

@@ -1,4 +1,9 @@
+mod compact;
+pub mod icc;
 pub mod iptc;
+pub mod thumbnail;
+pub mod transfer;
+pub mod xmp;
 
 use flate2::read::ZlibDecoder;
 use fv_core::{Error, Result};
@@ -10,6 +15,7 @@ use std::path::Path;
 pub struct Metadata {
     pub fields: Vec<Field>,
     pub warnings: Vec<String>,
+    pub xmp: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +54,94 @@ pub fn read(path: &Path) -> Result<Metadata> {
         read_iptc_fields(path, &mut metadata);
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         read_png_text(&bytes, &mut metadata);
+        let mut offset = 8_usize;
+        while offset + 12 <= bytes.len() {
+            let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+            let end = offset.saturating_add(12 + length);
+            if end > bytes.len() {
+                break;
+            }
+            if &bytes[offset + 4..offset + 8] == b"eXIf" {
+                let payload = &bytes[offset + 8..offset + 8 + length];
+                if let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(payload))
+                {
+                    for field in exif.fields() {
+                        metadata.fields.push(Field {
+                            group: format!("EXIF {}", field.ifd_num),
+                            name: field.tag.to_string(),
+                            value: field.display_value().with_unit(&exif).to_string(),
+                        });
+                    }
+                }
+                break;
+            }
+            offset = end;
+        }
+    }
+    match xmp::extract(&bytes) {
+        Ok(packet) => metadata.xmp = packet,
+        Err(error) => metadata.warnings.push(format!("XMP: {error}")),
     }
     Ok(metadata)
+}
+
+pub fn apply_orientation(image: fv_core::Image, orientation: u32) -> fv_core::Image {
+    match orientation {
+        2 => image.flipped_horizontal(),
+        3 => image.rotate90(true).rotate90(true),
+        4 => image.flipped_vertical(),
+        5 => image.rotate90(true).flipped_horizontal(),
+        6 => image.rotate90(true),
+        7 => image.rotate90(false).flipped_horizontal(),
+        8 => image.rotate90(false),
+        _ => image,
+    }
+}
+
+pub fn auto_orient(path: &Path, image: fv_core::Image) -> fv_core::Image {
+    if !path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
+        })
+    {
+        return image;
+    }
+    match orientation(path).ok().flatten() {
+        Some(value) => apply_orientation(image, value),
+        None => image,
+    }
+}
+
+pub fn orientation(path: &Path) -> Result<Option<u32>> {
+    let bytes = fs::read(path).map_err(|source| Error::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    let parsed = exif::Reader::new().read_from_container(&mut Cursor::new(&bytes));
+    let Ok(parsed) = parsed else {
+        return Ok(None);
+    };
+    Ok(parsed
+        .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+        .filter(|orientation| (1..=8).contains(orientation)))
+}
+
+pub fn read_icc_profile(path: &Path) -> Result<Option<Vec<u8>>> {
+    let bytes = fs::read(path).map_err(|source| Error::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    icc::extract(&bytes)
+}
+
+pub fn read_icc_profile_info(path: &Path) -> Result<Option<icc::IccProfileInfo>> {
+    read_icc_profile(path)?
+        .as_deref()
+        .map(icc::inspect)
+        .transpose()
 }
 
 fn read_iptc_fields(path: &Path, metadata: &mut Metadata) {

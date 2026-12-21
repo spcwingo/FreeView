@@ -1,8 +1,11 @@
-use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba, RgbaImage};
+use image::{DynamicImage, ImageBuffer, ImageEncoder as _, ImageFormat, Rgba, RgbaImage};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
+
+mod performance;
+pub use performance::*;
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -18,6 +21,8 @@ pub enum Error {
     Encode(String),
     #[error("invalid input: {0}")]
     Invalid(String),
+    #[error("thread pool creation failed: {0}")]
+    ThreadPool(String),
     #[error("unsupported operation: {0}")]
     Unsupported(String),
 }
@@ -49,9 +54,28 @@ impl Default for LoadOptions {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TiffCompression {
+    None,
+    Lzw,
+    Deflate,
+    PackBits,
+    CcittRle,
+    CcittFax3,
+    CcittFax4,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveOptions {
     pub jpeg_quality: u8,
+    pub png_compression: u8,
+    pub tiff_compression: TiffCompression,
+    pub webp_quality: u8,
+    pub avif_quality: u8,
+    pub jxl_quality: u8,
+    pub preserve_metadata: bool,
+    pub strip_icc_profile: bool,
+    pub auto_orient: bool,
     pub transparent: Option<[u8; 3]>,
     pub dpi: Option<(u32, u32)>,
 }
@@ -60,6 +84,14 @@ impl Default for SaveOptions {
     fn default() -> Self {
         Self {
             jpeg_quality: 90,
+            png_compression: 6,
+            tiff_compression: TiffCompression::Lzw,
+            webp_quality: 80,
+            avif_quality: 50,
+            jxl_quality: 50,
+            preserve_metadata: true,
+            strip_icc_profile: false,
+            auto_orient: true,
             transparent: None,
             dpi: None,
         }
@@ -250,6 +282,15 @@ impl Image {
         output
     }
 
+    /// Alpha-composites another image at the given canvas offset, clipping at edges.
+    pub fn overlay(&mut self, overlay: &Image, x: i32, y: i32) -> Result<()> {
+        let mut base = self.to_rgba_image()?;
+        let overlay = overlay.to_rgba_image()?;
+        image::imageops::overlay(&mut base, &overlay, x as i64, y as i64);
+        self.pixels = base.into_raw();
+        Ok(())
+    }
+
     pub fn replace_color(
         &self,
         old: [u8; 3],
@@ -344,6 +385,19 @@ pub fn save_with_options(path: &Path, image: &Image, options: &SaveOptions) -> R
             "JPEG quality must be between 1 and 100".into(),
         ));
     }
+    if options.png_compression > 9 {
+        return Err(Error::Invalid(
+            "PNG compression must be between 0 and 9".into(),
+        ));
+    }
+    if !(1..=100).contains(&options.webp_quality)
+        || !(1..=100).contains(&options.avif_quality)
+        || !(1..=100).contains(&options.jxl_quality)
+    {
+        return Err(Error::Invalid(
+            "WebP, AVIF, and JPEG XL quality must be between 1 and 100".into(),
+        ));
+    }
     if options.dpi.is_some_and(|(x, y)| x == 0 || y == 0) {
         return Err(Error::Invalid(
             "DPI values must be greater than zero".into(),
@@ -363,16 +417,88 @@ pub fn save_with_options(path: &Path, image: &Image, options: &SaveOptions) -> R
         .ok_or_else(|| Error::Invalid("RGBA storage length mismatch".into()))?;
     let dynamic = DynamicImage::ImageRgba8(buffer);
     let mut bytes = Vec::new();
-    if format == ImageFormat::Jpeg {
-        let rgb = DynamicImage::ImageRgb8(dynamic.to_rgb8());
-        let mut cursor = Cursor::new(&mut bytes);
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, options.jpeg_quality)
-            .encode_image(&rgb)
+    match format {
+        ImageFormat::Jpeg => {
+            let rgb = DynamicImage::ImageRgb8(dynamic.to_rgb8());
+            let mut cursor = Cursor::new(&mut bytes);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, options.jpeg_quality)
+                .encode_image(&rgb)
+                .map_err(|error| Error::Encode(error.to_string()))?;
+        }
+        ImageFormat::Png => {
+            let compression = if options.png_compression == 0 {
+                image::codecs::png::CompressionType::Uncompressed
+            } else {
+                image::codecs::png::CompressionType::Level(options.png_compression)
+            };
+            let mut cursor = Cursor::new(&mut bytes);
+            image::codecs::png::PngEncoder::new_with_quality(
+                &mut cursor,
+                compression,
+                image::codecs::png::FilterType::Adaptive,
+            )
+            .write_image(
+                dynamic.as_bytes(),
+                dynamic.width(),
+                dynamic.height(),
+                image::ExtendedColorType::Rgba8,
+            )
             .map_err(|error| Error::Encode(error.to_string()))?;
-    } else {
-        dynamic
+        }
+        ImageFormat::Avif => {
+            let mut cursor = Cursor::new(&mut bytes);
+            image::codecs::avif::AvifEncoder::new_with_speed_quality(
+                &mut cursor,
+                4,
+                options.avif_quality,
+            )
+            .write_image(
+                dynamic.as_bytes(),
+                dynamic.width(),
+                dynamic.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|error| Error::Encode(error.to_string()))?;
+        }
+        ImageFormat::Tiff => {
+            let ccitt = match options.tiff_compression {
+                TiffCompression::CcittRle => Some("rle"),
+                TiffCompression::CcittFax3 => Some("g3"),
+                TiffCompression::CcittFax4 => Some("g4"),
+                _ => None,
+            };
+            if let Some(mode) = ccitt {
+                bytes = encode_ccitt_tiff(&dynamic, mode)?;
+            } else {
+                let compression = match options.tiff_compression {
+                    TiffCompression::None => tiff::encoder::Compression::Uncompressed,
+                    TiffCompression::Lzw => tiff::encoder::Compression::Lzw,
+                    TiffCompression::Deflate => {
+                        tiff::encoder::Compression::Deflate(tiff::encoder::DeflateLevel::Balanced)
+                    }
+                    TiffCompression::PackBits => tiff::encoder::Compression::Packbits,
+                    TiffCompression::CcittRle
+                    | TiffCompression::CcittFax3
+                    | TiffCompression::CcittFax4 => unreachable!(),
+                };
+                let mut cursor = Cursor::new(&mut bytes);
+                let mut encoder = tiff::encoder::TiffEncoder::new(&mut cursor)
+                    .map_err(|error| Error::Encode(error.to_string()))?
+                    .with_compression(compression);
+                encoder
+                    .new_image::<tiff::encoder::colortype::RGBA8>(dynamic.width(), dynamic.height())
+                    .and_then(|page| page.write_data(dynamic.as_bytes()))
+                    .map_err(|error| Error::Encode(error.to_string()))?;
+            }
+        }
+        ImageFormat::WebP if options.webp_quality < 100 => {
+            return Err(Error::Unsupported(
+                "lossy WebP encoding requires the host FFmpeg backend".into(),
+            ));
+        }
+        _ => dynamic
             .write_to(&mut Cursor::new(&mut bytes), format)
-            .map_err(|error| Error::Encode(error.to_string()))?;
+            .map_err(|error| Error::Encode(error.to_string()))?,
     }
     if let Some(dpi) = options.dpi.or(image.dpi) {
         match format {
@@ -385,6 +511,370 @@ pub fn save_with_options(path: &Path, image: &Image, options: &SaveOptions) -> R
         path: path.to_owned(),
         source,
     })
+}
+
+fn encode_ccitt_tiff(image: &DynamicImage, mode: &str) -> Result<Vec<u8>> {
+    if let Some(bytes) = encode_with_libtiff(image, mode)? {
+        return Ok(bytes);
+    }
+    let directory = std::env::temp_dir().join(format!(
+        "freeview-ccitt-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&directory).map_err(|source| Error::Io {
+        path: directory.clone(),
+        source,
+    })?;
+    let input = directory.join("input.png");
+    let output = directory.join("output.tif");
+    let result = (|| {
+        image
+            .write_to(
+                &mut fs::File::create(&input).map_err(|source| Error::Io {
+                    path: input.clone(),
+                    source,
+                })?,
+                ImageFormat::Png,
+            )
+            .map_err(|error| Error::Encode(error.to_string()))?;
+        if mode == "rle" {
+            return Err(Error::Unsupported(
+                "CCITT RLE TIFF encoding requires libtiff".into(),
+            ));
+        }
+        let compression = match mode {
+            "g3" => "Fax",
+            "g4" => "Group4",
+            _ => return Err(Error::Invalid("unknown CCITT compression".into())),
+        };
+        let status = std::process::Command::new("convert")
+            .arg(&input)
+            .args(["-background", "white", "-alpha", "remove"])
+            .args(["-threshold", "50%", "-type", "bilevel"])
+            .args(["-compress", compression])
+            .arg(&output)
+            .output()
+            .map_err(|error| {
+                Error::Unsupported(format!(
+                    "CCITT TIFF encoding requires ImageMagick convert: {error}"
+                ))
+            })?;
+        if !status.status.success() {
+            return Err(Error::Encode(format!(
+                "CCITT TIFF encoding failed: {}",
+                String::from_utf8_lossy(&status.stderr).trim()
+            )));
+        }
+        fs::read(&output).map_err(|source| Error::Io {
+            path: output.clone(),
+            source,
+        })
+    })();
+    let _ = fs::remove_dir_all(directory);
+    result
+}
+
+pub fn write_tiff_with_options(path: &Path, images: &[Image], options: &SaveOptions) -> Result<()> {
+    if images.is_empty() {
+        return Err(Error::Invalid("at least one image is required".into()));
+    }
+    let ccitt = match options.tiff_compression {
+        TiffCompression::CcittRle => Some("rle"),
+        TiffCompression::CcittFax3 => Some("g3"),
+        TiffCompression::CcittFax4 => Some("g4"),
+        _ => None,
+    };
+    let Some(mode) = ccitt else {
+        let compression = match options.tiff_compression {
+            TiffCompression::None => tiff::encoder::Compression::Uncompressed,
+            TiffCompression::Lzw => tiff::encoder::Compression::Lzw,
+            TiffCompression::Deflate => {
+                tiff::encoder::Compression::Deflate(tiff::encoder::DeflateLevel::Balanced)
+            }
+            TiffCompression::PackBits => tiff::encoder::Compression::Packbits,
+            TiffCompression::CcittRle | TiffCompression::CcittFax3 | TiffCompression::CcittFax4 => {
+                unreachable!()
+            }
+        };
+        let file = fs::File::create(path).map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        let mut encoder = tiff::encoder::TiffEncoder::new(file)
+            .map_err(|error| Error::Encode(error.to_string()))?
+            .with_compression(compression);
+        for image in images {
+            let dynamic = image.to_rgba_image()?;
+            encoder
+                .new_image::<tiff::encoder::colortype::RGBA8>(image.width, image.height)
+                .and_then(|page| page.write_data(dynamic.as_raw()))
+                .map_err(|error| Error::Encode(error.to_string()))?;
+        }
+        return Ok(());
+    };
+    if let Some(bytes) = encode_with_libtiff_multi(images, mode)? {
+        return fs::write(path, bytes).map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        });
+    }
+    if images.len() == 1 {
+        let dynamic = DynamicImage::ImageRgba8(images[0].to_rgba_image()?);
+        return fs::write(path, encode_ccitt_tiff(&dynamic, mode)?).map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        });
+    }
+    Err(Error::Unsupported(
+        "multipage CCITT TIFF encoding requires libtiff".into(),
+    ))
+}
+
+fn encode_with_libtiff(image: &DynamicImage, mode: &str) -> Result<Option<Vec<u8>>> {
+    use libloading::{Library, Symbol};
+    use std::ffi::{CString, c_char, c_int, c_void};
+
+    type Open = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
+    type Close = unsafe extern "C" fn(*mut c_void);
+    type SetField = unsafe extern "C" fn(*mut c_void, u32, ...) -> c_int;
+    type WriteScanline = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u16) -> c_int;
+
+    let compression = match mode {
+        "rle" => 2_u32,
+        "g3" => 3_u32,
+        "g4" => 4_u32,
+        _ => return Err(Error::Invalid("unknown CCITT compression".into())),
+    };
+    let candidates: &[&str] = if cfg!(windows) {
+        &["libtiff-6.dll", "libtiff.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libtiff.6.dylib", "libtiff.dylib"]
+    } else {
+        &["libtiff.so.6", "libtiff.so"]
+    };
+    let library = candidates
+        .iter()
+        .find_map(|name| unsafe { Library::new(name).ok() });
+    let Some(library) = library else {
+        return Ok(None);
+    };
+    let (open, close, set_field, write_scanline) = unsafe {
+        let open: Symbol<Open> = library
+            .get(b"TIFFOpen\0")
+            .map_err(|error| Error::Unsupported(format!("libtiff TIFFOpen: {error}")))?;
+        let close: Symbol<Close> = library
+            .get(b"TIFFClose\0")
+            .map_err(|error| Error::Unsupported(format!("libtiff TIFFClose: {error}")))?;
+        let set_field: Symbol<SetField> = library
+            .get(b"TIFFSetField\0")
+            .map_err(|error| Error::Unsupported(format!("libtiff TIFFSetField: {error}")))?;
+        let write_scanline: Symbol<WriteScanline> = library
+            .get(b"TIFFWriteScanline\0")
+            .map_err(|error| Error::Unsupported(format!("libtiff TIFFWriteScanline: {error}")))?;
+        (*open, *close, *set_field, *write_scanline)
+    };
+    let directory = std::env::temp_dir().join(format!(
+        "freeview-libtiff-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&directory).map_err(|source| Error::Io {
+        path: directory.clone(),
+        source,
+    })?;
+    let path = directory.join("ccitt.tif");
+    let result = (|| {
+        let path_string = CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| Error::Invalid("temporary TIFF path contains NUL".into()))?;
+        let mode_string = CString::new("w").expect("literal");
+        let handle = unsafe { open(path_string.as_ptr(), mode_string.as_ptr()) };
+        if handle.is_null() {
+            return Err(Error::Encode("libtiff could not create the output".into()));
+        }
+        let result = (|| {
+            let width = image.width();
+            let height = image.height();
+            let set = |tag: u32, value: u32| unsafe { set_field(handle, tag, value) };
+            for (tag, value) in [
+                (256, width),
+                (257, height),
+                (258, 1),
+                (259, compression),
+                (262, 1),
+                (266, 1),
+                (277, 1),
+                (278, height),
+                (284, 1),
+                (296, 2),
+            ] {
+                if set(tag, value) != 1 {
+                    return Err(Error::Encode(format!(
+                        "libtiff TIFFSetField tag {tag} failed"
+                    )));
+                }
+            }
+            let rgba = image.to_rgba8();
+            let row_bytes = (width as usize).div_ceil(8);
+            for y in 0..height {
+                let mut row = vec![0_u8; row_bytes];
+                for x in 0..width {
+                    let pixel = rgba.get_pixel(x, y).0;
+                    let luminance = (u32::from(pixel[0]) * 299
+                        + u32::from(pixel[1]) * 587
+                        + u32::from(pixel[2]) * 114)
+                        / 1000;
+                    let white = luminance >= 128 && pixel[3] >= 128;
+                    if white {
+                        row[x as usize / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+                if unsafe { write_scanline(handle, row.as_mut_ptr().cast(), y, 0) } < 0 {
+                    return Err(Error::Encode("libtiff scanline encoding failed".into()));
+                }
+            }
+            Ok(())
+        })();
+        unsafe { close(handle) };
+        result?;
+        fs::read(&path).map(Some).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })
+    })();
+    let _ = fs::remove_dir_all(directory);
+    result
+}
+
+fn encode_with_libtiff_multi(images: &[Image], mode: &str) -> Result<Option<Vec<u8>>> {
+    use libloading::Library;
+    use std::ffi::{CString, c_char, c_int, c_void};
+    type Open = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
+    type Close = unsafe extern "C" fn(*mut c_void);
+    type SetField = unsafe extern "C" fn(*mut c_void, u32, ...) -> c_int;
+    type WriteScanline = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u16) -> c_int;
+    type WriteDirectory = unsafe extern "C" fn(*mut c_void) -> c_int;
+    let compression = match mode {
+        "rle" => 2_u32,
+        "g3" => 3_u32,
+        "g4" => 4_u32,
+        _ => return Err(Error::Invalid("unknown CCITT compression".into())),
+    };
+    let candidates: &[&str] = if cfg!(windows) {
+        &["libtiff-6.dll", "libtiff.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libtiff.6.dylib", "libtiff.dylib"]
+    } else {
+        &["libtiff.so.6", "libtiff.so"]
+    };
+    let Some(library) = candidates
+        .iter()
+        .find_map(|name| unsafe { Library::new(name).ok() })
+    else {
+        return Ok(None);
+    };
+    let (open, close, set_field, write_scanline, write_directory) = unsafe {
+        (
+            *library
+                .get::<Open>(b"TIFFOpen\0")
+                .map_err(|e| Error::Unsupported(format!("libtiff TIFFOpen: {e}")))?,
+            *library
+                .get::<Close>(b"TIFFClose\0")
+                .map_err(|e| Error::Unsupported(format!("libtiff TIFFClose: {e}")))?,
+            *library
+                .get::<SetField>(b"TIFFSetField\0")
+                .map_err(|e| Error::Unsupported(format!("libtiff TIFFSetField: {e}")))?,
+            *library
+                .get::<WriteScanline>(b"TIFFWriteScanline\0")
+                .map_err(|e| Error::Unsupported(format!("libtiff TIFFWriteScanline: {e}")))?,
+            *library
+                .get::<WriteDirectory>(b"TIFFWriteDirectory\0")
+                .map_err(|e| Error::Unsupported(format!("libtiff TIFFWriteDirectory: {e}")))?,
+        )
+    };
+    let directory = std::env::temp_dir().join(format!(
+        "freeview-libtiff-multi-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&directory).map_err(|source| Error::Io {
+        path: directory.clone(),
+        source,
+    })?;
+    let path = directory.join("ccitt.tif");
+    let result = (|| {
+        let path_string = CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|_| Error::Invalid("temporary TIFF path contains NUL".into()))?;
+        let mode_string = CString::new("w").expect("literal");
+        let handle = unsafe { open(path_string.as_ptr(), mode_string.as_ptr()) };
+        if handle.is_null() {
+            return Err(Error::Encode("libtiff could not create the output".into()));
+        }
+        let result = (|| {
+            for (page_index, image) in images.iter().enumerate() {
+                if page_index > 0 && unsafe { write_directory(handle) } != 1 {
+                    return Err(Error::Encode("libtiff directory encoding failed".into()));
+                }
+                let width = image.width;
+                let height = image.height;
+                let set = |tag: u32, value: u32| unsafe { set_field(handle, tag, value) };
+                for (tag, value) in [
+                    (256, width),
+                    (257, height),
+                    (258, 1),
+                    (259, compression),
+                    (262, 1),
+                    (266, 1),
+                    (277, 1),
+                    (278, height),
+                    (284, 1),
+                    (296, 2),
+                ] {
+                    if set(tag, value) != 1 {
+                        return Err(Error::Encode(format!(
+                            "libtiff TIFFSetField tag {tag} failed"
+                        )));
+                    }
+                }
+                let rgba = image.to_rgba_image()?;
+                let row_bytes = (width as usize).div_ceil(8);
+                for y in 0..height {
+                    let mut row = vec![0_u8; row_bytes];
+                    for x in 0..width {
+                        let pixel = rgba.get_pixel(x, y).0;
+                        let luminance = (u32::from(pixel[0]) * 299
+                            + u32::from(pixel[1]) * 587
+                            + u32::from(pixel[2]) * 114)
+                            / 1000;
+                        if luminance >= 128 && pixel[3] >= 128 {
+                            row[x as usize / 8] |= 0x80 >> (x % 8);
+                        }
+                    }
+                    if unsafe { write_scanline(handle, row.as_mut_ptr().cast(), y, 0) } < 0 {
+                        return Err(Error::Encode("libtiff scanline encoding failed".into()));
+                    }
+                }
+            }
+            Ok(())
+        })();
+        unsafe { close(handle) };
+        result?;
+        fs::read(&path).map(Some).map_err(|source| Error::Io {
+            path: path.clone(),
+            source,
+        })
+    })();
+    let _ = fs::remove_dir_all(directory);
+    result
 }
 
 pub fn panorama(images: &[Image], horizontal: bool) -> Result<Image> {
@@ -486,7 +976,7 @@ fn scaled_dimension(value: u32, scale: f64) -> Result<u32> {
     Ok((result.round() as u32).max(1))
 }
 
-fn composite_alpha(image: &mut Image, background: [u8; 4]) {
+pub(crate) fn composite_alpha(image: &mut Image, background: [u8; 4]) {
     let background_alpha = background[3] as u32;
     for pixel in image.pixels.chunks_exact_mut(4) {
         let alpha = pixel[3] as u32;
@@ -499,7 +989,7 @@ fn composite_alpha(image: &mut Image, background: [u8; 4]) {
     }
 }
 
-fn read_dpi(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn read_dpi(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut offset = 8_usize;
         while offset + 12 <= bytes.len() {
@@ -727,6 +1217,17 @@ mod tests {
     }
 
     #[test]
+    fn overlay_composites_alpha_and_clips_at_edges() {
+        let mut base = Image::solid(2, 1, [0, 0, 0, 255]).unwrap();
+        let overlay = Image::new(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128]).unwrap();
+        base.overlay(&overlay, 1, 0).unwrap();
+        assert_eq!(&base.as_rgba()[..4], &[0, 0, 0, 255]);
+        assert_eq!(&base.as_rgba()[4..8], &[255, 0, 0, 255]);
+        base.overlay(&overlay, -1, 1).unwrap();
+        assert_eq!(base.dimensions(), (2, 1));
+    }
+
+    #[test]
     fn panorama_pads_mixed_sizes_with_transparency() {
         let first = Image::solid(2, 1, [255, 0, 0, 255]).unwrap();
         let second = Image::solid(1, 2, [0, 255, 0, 255]).unwrap();
@@ -745,6 +1246,117 @@ mod tests {
         save(&path, &image).unwrap();
         let loaded = load(&path).unwrap();
         assert_eq!(loaded, image);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn png_and_tiff_compression_options_preserve_pixels() {
+        let directory = temp_dir();
+        let mut pixels = Vec::new();
+        for y in 0..32_u8 {
+            for x in 0..32_u8 {
+                pixels.extend_from_slice(&[x.wrapping_mul(8), y.wrapping_mul(8), 96, 255]);
+            }
+        }
+        let image = Image::new(32, 32, pixels).unwrap();
+        let png_fast = directory.join("fast.png");
+        let png_best = directory.join("best.png");
+        for (path, compression) in [(&png_fast, 0), (&png_best, 9)] {
+            save_with_options(
+                path,
+                &image,
+                &SaveOptions {
+                    png_compression: compression,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(load(path).unwrap().as_rgba(), image.as_rgba());
+        }
+        assert!(fs::metadata(&png_fast).unwrap().len() > fs::metadata(&png_best).unwrap().len());
+
+        let tiff_raw = directory.join("raw.tiff");
+        let tiff_lzw = directory.join("lzw.tiff");
+        for (path, compression) in [
+            (&tiff_raw, TiffCompression::None),
+            (&tiff_lzw, TiffCompression::Lzw),
+        ] {
+            save_with_options(
+                path,
+                &image,
+                &SaveOptions {
+                    tiff_compression: compression,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(load(path).unwrap().as_rgba(), image.as_rgba());
+        }
+        assert!(fs::metadata(&tiff_raw).unwrap().len() > fs::metadata(&tiff_lzw).unwrap().len());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn ccitt_tiff_variants_write_bilevel_compression() {
+        if std::process::Command::new("convert")
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let directory = temp_dir();
+        let mut pixels = Vec::new();
+        for y in 0..16 {
+            for x in 0..16 {
+                let value = if (x + y) % 2 == 0 { 0 } else { 255 };
+                pixels.extend_from_slice(&[value, value, value, 255]);
+            }
+        }
+        let image = Image::new(16, 16, pixels).unwrap();
+        for (name, compression, expected) in [
+            ("rle", TiffCompression::CcittRle, 2),
+            ("g3", TiffCompression::CcittFax3, 3),
+            ("g4", TiffCompression::CcittFax4, 4),
+        ] {
+            let path = directory.join(format!("{name}.tif"));
+            save_with_options(
+                &path,
+                &image,
+                &SaveOptions {
+                    tiff_compression: compression,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let bytes = fs::read(&path).unwrap();
+            let mut decoder = tiff::decoder::Decoder::new(Cursor::new(bytes)).unwrap();
+            assert_eq!(
+                decoder.get_tag_u32(tiff::tags::Tag::Compression).unwrap(),
+                expected
+            );
+            let unpacked = directory.join(format!("{name}-unpacked.tif"));
+            let status = std::process::Command::new("tiffcp")
+                .arg("-c")
+                .arg("none")
+                .arg(&path)
+                .arg(&unpacked)
+                .output()
+                .unwrap();
+            assert!(
+                status.status.success(),
+                "{}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+            let decoded = load(&unpacked).unwrap();
+            assert_eq!(decoded.dimensions(), (16, 16));
+            assert!(
+                decoded
+                    .as_rgba()
+                    .chunks_exact(4)
+                    .all(|pixel| { pixel[0] == pixel[1] && pixel[1] == pixel[2] })
+            );
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

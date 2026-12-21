@@ -81,7 +81,7 @@ pub fn save_with_options(path: &Path, image: &Image, options: &SaveOptions) -> R
                 }
             }
             if external_codec(path).is_some() || imagemagick_codec(path).is_some() {
-                return encode_external(path, image);
+                return encode_external(path, image, options);
             }
             Err(Error::Unsupported(format!(
                 "unknown output format: {}",
@@ -107,6 +107,7 @@ fn codecs() -> Vec<Box<dyn Codec>> {
     codecs.push(Box::new(fv_flif::FlifCodec));
     codecs.push(Box::new(fv_jpegls::JpegLsCodec));
     codecs.push(Box::new(fv_hdp::HdpCodec));
+    codecs.push(Box::new(fv_heif::HeifCodec));
     codecs.push(Box::new(fv_wsq::WsqCodec));
     codecs.push(Box::new(fv_camraw::CamRawCodec));
     codecs.push(Box::new(fv_cad::CadCodec));
@@ -203,6 +204,7 @@ fn external_codec(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
     match extension.as_str() {
         "jxl" => Some("libjxl"),
+        "webp" => Some("libwebp"),
         "dpx" | "cin" => Some("dpx"),
         "fits" => Some("fits"),
         "sgi" => Some("sgi"),
@@ -223,7 +225,7 @@ fn imagemagick_codec(path: &Path) -> Option<&'static str> {
     }
 }
 
-fn encode_external(path: &Path, image: &Image) -> Result<()> {
+fn encode_external(path: &Path, image: &Image, options: &SaveOptions) -> Result<()> {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system clock after Unix epoch")
@@ -239,19 +241,28 @@ fn encode_external(path: &Path, image: &Image) -> Result<()> {
                 .output(),
         )
     } else {
-        (
-            "FFmpeg",
-            Command::new("ffmpeg")
-                .arg("-v")
-                .arg("error")
-                .arg("-y")
-                .arg("-i")
-                .arg(&temporary)
-                .arg("-c:v")
-                .arg(external_codec(path).expect("validated external codec"))
-                .arg(path)
-                .output(),
-        )
+        let codec = external_codec(path).expect("validated external codec");
+        let mut command = Command::new("ffmpeg");
+        command
+            .arg("-v")
+            .arg("error")
+            .arg("-y")
+            .arg("-i")
+            .arg(&temporary)
+            .arg("-c:v")
+            .arg(codec);
+        match codec {
+            "libjxl" => {
+                command.arg("-quality").arg(options.jxl_quality.to_string());
+            }
+            "libwebp" => {
+                command
+                    .arg("-quality")
+                    .arg(options.webp_quality.to_string());
+            }
+            _ => {}
+        }
+        ("FFmpeg", command.arg(path).output())
     };
     let _ = fs::remove_file(&temporary);
     match output {
@@ -361,7 +372,7 @@ mod tests {
         let path = directory.join("invalid.ecw");
         fs::write(&path, b"not an ECW file").unwrap();
         let error = load(&path).unwrap_err().to_string();
-        assert!(error.contains("ECW support not compiled"), "{error}");
+        assert!(error.contains("not an ECW file"), "{error}");
         assert!(error.contains("ImageMagick could not decode"), "{error}");
         fs::remove_dir_all(directory).unwrap();
     }
@@ -409,6 +420,15 @@ mod tests {
             fs::write(&path, fixture).unwrap();
             assert_eq!(load(&path).unwrap(), fv_core::load(&path).unwrap());
         }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn heic_loads_through_native_heif_codec() {
+        let directory = temp_dir();
+        let path = directory.join("image.heic");
+        fs::write(&path, include_bytes!("../../fv_heif/tests/solid.heic")).unwrap();
+        assert_eq!(load(&path).unwrap().dimensions(), (2, 1));
         fs::remove_dir_all(directory).unwrap();
     }
 

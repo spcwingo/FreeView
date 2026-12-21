@@ -3,13 +3,13 @@
 //! These functions are for plugins compiled for the host platform. They do not
 //! make existing Windows `.8bf` binaries executable on Linux.
 
+mod filter_factory;
 mod fs;
 mod geometry;
 mod math;
 mod memory;
 mod random;
 mod rect;
-mod filter_factory;
 mod scalar;
 
 /// Signed 16.16 fixed-point ratio with the original divide-by-zero behavior.

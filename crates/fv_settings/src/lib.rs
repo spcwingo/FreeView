@@ -1,9 +1,8 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use dirs;
-use parking_lot;
+pub mod instance;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -17,23 +16,19 @@ pub enum SettingsError {
     ConfigDirNotFound,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum UiTheme {
+    #[default]
     System,
     Light,
     Dark,
     HighContrast,
 }
 
-impl Default for UiTheme {
-    fn default() -> Self {
-        Self::System
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum Language {
     #[serde(rename = "en")]
+    #[default]
     English,
     #[serde(rename = "de")]
     German,
@@ -53,12 +48,6 @@ pub enum Language {
     Japanese,
     #[serde(rename = "ko")]
     Korean,
-}
-
-impl Default for Language {
-    fn default() -> Self {
-        Self::English
-    }
 }
 
 impl Language {
@@ -110,16 +99,49 @@ impl Language {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SaveOptions {
+    #[serde(default)]
     pub default_format: ImageFormat,
+    #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: u8,
+    #[serde(default = "default_png_compression")]
     pub png_compression: u8,
+    #[serde(default)]
     pub tiff_compression: TiffCompression,
+    #[serde(default = "default_webp_quality")]
     pub webp_quality: f32,
+    #[serde(default = "default_avif_quality")]
     pub avif_quality: u8,
+    #[serde(default = "default_jxl_quality")]
     pub jxl_quality: u8,
+    #[serde(default = "default_true")]
     pub preserve_metadata: bool,
+    #[serde(default)]
     pub strip_icc_profile: bool,
+    #[serde(default = "default_true")]
     pub auto_orient: bool,
+    #[serde(default)]
+    pub save_as_copy: bool,
+    #[serde(default)]
+    pub save_in_original_folder: bool,
+}
+
+fn default_jpeg_quality() -> u8 {
+    90
+}
+fn default_png_compression() -> u8 {
+    6
+}
+fn default_webp_quality() -> f32 {
+    80.0
+}
+fn default_avif_quality() -> u8 {
+    50
+}
+fn default_jxl_quality() -> u8 {
+    50
+}
+fn default_true() -> bool {
+    true
 }
 
 impl Default for SaveOptions {
@@ -135,12 +157,15 @@ impl Default for SaveOptions {
             preserve_metadata: true,
             strip_icc_profile: false,
             auto_orient: true,
+            save_as_copy: false,
+            save_in_original_folder: false,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum ImageFormat {
+    #[default]
     Png,
     Jpeg,
     Bmp,
@@ -151,27 +176,16 @@ pub enum ImageFormat {
     Jp2,
 }
 
-impl Default for ImageFormat {
-    fn default() -> Self {
-        Self::Png
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum TiffCompression {
     None,
+    #[default]
     Lzw,
     Deflate,
     PackBits,
     CcittRle,
     CcittFax3,
     CcittFax4,
-}
-
-impl Default for TiffCompression {
-    fn default() -> Self {
-        Self::Lzw
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,32 +246,30 @@ impl Default for ViewSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub enum ZoomMode {
+    #[default]
     FitToWindow,
     OriginalSize,
     Custom(f32),
 }
 
-impl Default for ZoomMode {
-    fn default() -> Self {
-        Self::FitToWindow
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub enum SlideshowTransition {
     None,
+    #[default]
     Fade,
     Wipe,
     Slide,
     Zoom,
 }
 
-impl Default for SlideshowTransition {
-    fn default() -> Self {
-        Self::Fade
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MonitorColorProfile {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub profile_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -266,8 +278,12 @@ pub struct ColorManagementSettings {
     pub rendering_intent: RenderingIntent,
     pub display_profile_path: Option<PathBuf>,
     pub proofing_profile_path: Option<PathBuf>,
+    #[serde(default)]
+    pub enable_soft_proof: bool,
     pub simulate_paper_ink: bool,
     pub gamut_warning: bool,
+    #[serde(default)]
+    pub monitor_profiles: Vec<MonitorColorProfile>,
 }
 
 impl Default for ColorManagementSettings {
@@ -277,24 +293,21 @@ impl Default for ColorManagementSettings {
             rendering_intent: RenderingIntent::Perceptual,
             display_profile_path: None,
             proofing_profile_path: None,
+            enable_soft_proof: false,
             simulate_paper_ink: false,
             gamut_warning: false,
+            monitor_profiles: Vec::new(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum RenderingIntent {
+    #[default]
     Perceptual,
     RelativeColorimetric,
     Saturation,
     AbsoluteColorimetric,
-}
-
-impl Default for RenderingIntent {
-    fn default() -> Self {
-        Self::Perceptual
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,148 +334,46 @@ pub struct KeyboardSettings {
 
 impl Default for KeyboardSettings {
     fn default() -> Self {
-        let mut shortcuts = Vec::new();
-        
-        shortcuts.push(KeyboardShortcut {
-            action: "file.open".into(),
-            primary: Some("Ctrl+O".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "file.save".into(),
-            primary: Some("Ctrl+S".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "file.save_as".into(),
-            primary: Some("Ctrl+Shift+S".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "file.print".into(),
-            primary: Some("Ctrl+P".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "file.close".into(),
-            primary: Some("Ctrl+W".into()),
-            secondary: Some("Ctrl+F4".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "file.exit".into(),
-            primary: Some("Alt+F4".into()),
-            secondary: None,
-        });
-        
-        shortcuts.push(KeyboardShortcut {
-            action: "edit.undo".into(),
-            primary: Some("Ctrl+Z".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "edit.redo".into(),
-            primary: Some("Ctrl+Y".into()),
-            secondary: Some("Ctrl+Shift+Z".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "edit.copy".into(),
-            primary: Some("Ctrl+C".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "edit.paste".into(),
-            primary: Some("Ctrl+V".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "edit.crop".into(),
-            primary: Some("Ctrl+Shift+X".into()),
-            secondary: None,
-        });
-        
-        shortcuts.push(KeyboardShortcut {
-            action: "view.zoom_in".into(),
-            primary: Some("Ctrl++".into()),
-            secondary: Some("Ctrl+MouseWheelUp".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.zoom_out".into(),
-            primary: Some("Ctrl+-".into()),
-            secondary: Some("Ctrl+MouseWheelDown".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.zoom_original".into(),
-            primary: Some("Ctrl+0".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.fit_to_window".into(),
-            primary: Some("Ctrl+F".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.fullscreen".into(),
-            primary: Some("F11".into()),
-            secondary: Some("Alt+Enter".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.next".into(),
-            primary: Some("Right".into()),
-            secondary: Some("Space".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.previous".into(),
-            primary: Some("Left".into()),
-            secondary: Some("Backspace".into()),
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.first".into(),
-            primary: Some("Home".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "view.last".into(),
-            primary: Some("End".into()),
-            secondary: None,
-        });
-        
-        shortcuts.push(KeyboardShortcut {
-            action: "image.rotate_cw".into(),
-            primary: Some("Ctrl+R".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "image.rotate_ccw".into(),
-            primary: Some("Ctrl+Shift+R".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "image.flip_h".into(),
-            primary: Some("Ctrl+H".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "image.flip_v".into(),
-            primary: Some("Ctrl+Shift+H".into()),
-            secondary: None,
-        });
-        
-        shortcuts.push(KeyboardShortcut {
-            action: "tools.paint".into(),
-            primary: Some("F12".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "tools.ocr".into(),
-            primary: Some("F9".into()),
-            secondary: None,
-        });
-        shortcuts.push(KeyboardShortcut {
-            action: "tools.slideshow".into(),
-            primary: Some("F10".into()),
-            secondary: None,
-        });
-        
+        let shortcuts = [
+            ("file.open", "Ctrl+O", ""),
+            ("file.save", "Ctrl+S", ""),
+            ("file.save_as", "Ctrl+Shift+S", ""),
+            ("file.print", "Ctrl+P", ""),
+            ("file.close", "Ctrl+W", "Ctrl+F4"),
+            ("file.exit", "Alt+F4", ""),
+            ("edit.undo", "Ctrl+Z", ""),
+            ("edit.redo", "Ctrl+Y", "Ctrl+Shift+Z"),
+            ("edit.copy", "Ctrl+C", ""),
+            ("edit.paste", "Ctrl+V", ""),
+            ("edit.crop", "Ctrl+Shift+X", ""),
+            ("view.zoom_in", "Ctrl++", "Ctrl+MouseWheelUp"),
+            ("view.zoom_out", "Ctrl+-", "Ctrl+MouseWheelDown"),
+            ("view.zoom_original", "Ctrl+0", ""),
+            ("view.fit_to_window", "Ctrl+F", ""),
+            ("view.fullscreen", "F11", "Alt+Enter"),
+            ("view.next", "Right", "Space"),
+            ("view.previous", "Left", "Backspace"),
+            ("view.first", "Home", ""),
+            ("view.last", "End", ""),
+            ("image.resize", "Ctrl+R", ""),
+            ("image.information", "I", ""),
+            ("image.rotate_custom", "Ctrl+U", ""),
+            ("image.rgb_factor", "Ctrl+Shift+R", ""),
+            ("image.rotate_cw", "R", ""),
+            ("image.rotate_ccw", "L", ""),
+            ("image.flip_h", "Ctrl+H", ""),
+            ("image.flip_v", "Ctrl+Shift+H", ""),
+            ("tools.paint", "F12", ""),
+            ("tools.ocr", "F9", ""),
+            ("tools.slideshow", "F10", ""),
+        ]
+        .into_iter()
+        .map(|(action, primary, secondary)| KeyboardShortcut {
+            action: action.into(),
+            primary: Some(primary.into()),
+            secondary: (!secondary.is_empty()).then(|| secondary.into()),
+        })
+        .collect();
         Self { shortcuts }
     }
 }
@@ -490,7 +401,7 @@ impl Default for ToolbarSettings {
             show_text_labels: true,
         }
     }
-    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct FileAssociation {
     pub extension: String,
@@ -505,21 +416,25 @@ pub struct FileAssociations {
 impl Default for FileAssociations {
     fn default() -> Self {
         let extensions = [
-            "avif", "bmp", "cin", "dcm", "dicom", "djv", "djvu", "dds", "dpx", "exr", "fits", "flif",
-            "gem", "gif", "hdp", "hdr", "ico", "jpeg", "jpg", "jls", "jxr", "wdp", "jxl", "jp2", "j2k",
-            "j2c", "jpc", "jpm", "mng", "pbm", "pcd", "pcds", "pdf", "pgm", "png", "pnm", "ppm", "pcx",
-            "ps", "eps", "psd", "qoi", "ras", "sgi", "sun", "svg", "tga", "tif", "tiff", "wbmp", "webp",
-            "wpg", "wsq", "xbm", "xcf", "xpm", "3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4",
-            "mpeg", "mpg", "ts", "webm", "wmv", "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf",
-            "sr2", "orf", "rw2", "raf", "pef", "mrw", "erf", "kdc", "dcs", "mef", "srw", "ari", "iiq",
-            "3fr", "mos", "dxf",
+            "avif", "bmp", "cin", "dcm", "dicom", "djv", "djvu", "dds", "dpx", "exr", "fits",
+            "flif", "gem", "gif", "hdp", "heic", "heif", "hif", "hdr", "ico", "jpeg", "jpg", "jls",
+            "jxr", "wdp", "jxl", "jp2", "j2k", "j2c", "jpc", "jpm", "mng", "pbm", "pcd", "pcds",
+            "pdf", "pgm", "png", "pnm", "ppm", "pcx", "ps", "eps", "psd", "qoi", "ras", "sgi",
+            "sun", "svg", "tga", "tif", "tiff", "wbmp", "webp", "wpg", "wsq", "xbm", "xcf", "xpm",
+            "3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ts", "webm",
+            "wmv", "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "orf", "rw2",
+            "raf", "pef", "mrw", "erf", "kdc", "dcs", "mef", "srw", "ari", "iiq", "3fr", "mos",
+            "dxf",
         ];
-        
+
         Self {
-            associations: extensions.iter().map(|ext| FileAssociation {
-                extension: ext.to_string(),
-                associated: false,
-            }).collect(),
+            associations: extensions
+                .iter()
+                .map(|ext| FileAssociation {
+                    extension: ext.to_string(),
+                    associated: false,
+                })
+                .collect(),
         }
     }
 }
@@ -542,7 +457,9 @@ impl Default for AdvancedSettings {
     fn default() -> Self {
         Self {
             max_memory_mb: 1024,
-            max_threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4),
+            max_threads: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4),
             use_mmap: true,
             progressive_load: true,
             tile_size: 256,
@@ -557,17 +474,29 @@ impl Default for AdvancedSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Settings {
+    #[serde(default)]
+    pub recent_files: Vec<PathBuf>,
+    #[serde(default)]
     pub ui_theme: UiTheme,
+    #[serde(default)]
     pub language: Language,
+    #[serde(default)]
     pub save_options: SaveOptions,
+    #[serde(default)]
     pub thumbnail_settings: ThumbnailSettings,
+    #[serde(default)]
     pub view_settings: ViewSettings,
+    #[serde(default)]
     pub color_management: ColorManagementSettings,
+    #[serde(default)]
     pub keyboard_settings: KeyboardSettings,
+    #[serde(default)]
     pub toolbar_settings: ToolbarSettings,
+    #[serde(default)]
     pub file_associations: FileAssociations,
+    #[serde(default)]
     pub advanced_settings: AdvancedSettings,
-    
+
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
     #[serde(skip)]
@@ -580,11 +509,11 @@ impl Settings {
             .map(|d| d.join("freeview"))
             .ok_or(SettingsError::ConfigDirNotFound)
     }
-    
+
     pub fn config_file() -> Result<PathBuf, SettingsError> {
         Ok(Self::config_dir()?.join("settings.json"))
     }
-    
+
     pub fn load() -> Result<Self, SettingsError> {
         let path = Self::config_file()?;
         if path.exists() {
@@ -594,12 +523,13 @@ impl Settings {
             settings.dirty = false;
             Ok(settings)
         } else {
-            let mut settings = Self::default();
-            settings.config_path = Some(path);
-            Ok(settings)
+            Ok(Self {
+                config_path: Some(path),
+                ..Self::default()
+            })
         }
     }
-    
+
     pub fn save(&mut self) -> Result<(), SettingsError> {
         if let Some(path) = &self.config_path {
             if let Some(parent) = path.parent() {
@@ -611,7 +541,7 @@ impl Settings {
         }
         Ok(())
     }
-    
+
     pub fn save_to(&mut self, path: &Path) -> Result<(), SettingsError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -622,36 +552,47 @@ impl Settings {
         self.dirty = false;
         Ok(())
     }
-    
+
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
-    
+
     pub fn reset_to_defaults(&mut self) {
-        *self = Self::default();
+        let config_path = self.config_path.clone();
+        *self = Self {
+            config_path,
+            ..Self::default()
+        };
         self.dirty = true;
     }
 }
 
 // Global settings instance
-static SETTINGS: std::sync::OnceLock<Arc<parking_lot::RwLock<Settings>>> = std::sync::OnceLock::new();
+static SETTINGS: std::sync::OnceLock<Arc<parking_lot::RwLock<Settings>>> =
+    std::sync::OnceLock::new();
 
 pub fn global_settings() -> Arc<parking_lot::RwLock<Settings>> {
-    SETTINGS.get_or_init(|| {
-        Arc::new(parking_lot::RwLock::new(Settings::load().unwrap_or_default()))
-    }).clone()
+    SETTINGS
+        .get_or_init(|| {
+            Arc::new(parking_lot::RwLock::new(
+                Settings::load().unwrap_or_default(),
+            ))
+        })
+        .clone()
 }
 
 pub fn init_settings() -> Result<(), SettingsError> {
     let settings = Settings::load()?;
-    SETTINGS.set(Arc::new(parking_lot::RwLock::new(settings))).ok();
+    SETTINGS
+        .set(Arc::new(parking_lot::RwLock::new(settings)))
+        .ok();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_default_settings() {
         let settings = Settings::default();
@@ -659,14 +600,47 @@ mod tests {
         assert_eq!(settings.language, Language::English);
         assert_eq!(settings.save_options.jpeg_quality, 90);
     }
-    
+
     #[test]
     fn test_keyboard_shortcuts() {
         let settings = KeyboardSettings::default();
         assert!(!settings.shortcuts.is_empty());
         assert!(settings.shortcuts.iter().any(|s| s.action == "file.open"));
     }
-    
+
+    #[test]
+    fn missing_save_fields_and_sections_use_defaults() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"language":"fr","save_options":{"jpeg_quality":75}}"#)
+                .unwrap();
+        assert_eq!(settings.language, Language::French);
+        assert_eq!(settings.save_options.jpeg_quality, 75);
+        assert_eq!(settings.save_options.png_compression, 6);
+        assert!(settings.save_options.preserve_metadata);
+        assert_eq!(settings.view_settings.default_zoom, ZoomMode::default());
+    }
+
+    #[test]
+    fn reset_to_defaults_keeps_config_destination() {
+        let directory =
+            std::env::temp_dir().join(format!("freeview-settings-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.json");
+        let mut settings = Settings {
+            config_path: Some(path.clone()),
+            ..Settings::default()
+        };
+        settings.save_options.jpeg_quality = 10;
+        settings.reset_to_defaults();
+        settings.save().unwrap();
+        assert_eq!(settings.config_path, Some(path.clone()));
+        let saved: Settings =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.save_options.jpeg_quality, 90);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn test_serialization() {
         let settings = Settings::default();

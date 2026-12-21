@@ -1,3 +1,5 @@
+mod masks;
+
 use fv_core::{Error, Image, Result};
 use fv_plugin_api::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -34,18 +36,28 @@ impl Codec for XcfCodec {
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| Error::Decode("XCF canvas allocation size overflow".into()))?;
         let mut pixels = vec![0_u8; capacity];
-        for layer in xcf.layers.iter().rev() {
+        let masks = masks::read_masks(input)?;
+        for (layer_index, layer) in xcf.layers.iter().enumerate().rev() {
             let visible =
                 property_u32(&layer.properties, PropertyIdentifier::PropVisible).unwrap_or(1) != 0;
             if !visible {
                 continue;
             }
-            if property_u32(&layer.properties, PropertyIdentifier::PropApplyMask).unwrap_or(0) != 0
-            {
-                return Err(Error::Unsupported(
-                    "XCF layer masks are not implemented".into(),
-                ));
-            }
+            let apply_mask = property_u32(&layer.properties, PropertyIdentifier::PropApplyMask)
+                .unwrap_or(0)
+                != 0;
+            let mask = if apply_mask {
+                Some(
+                    masks
+                        .get(layer_index)
+                        .and_then(Option::as_ref)
+                        .ok_or_else(|| {
+                            Error::Decode(format!("XCF layer '{}' has no mask data", layer.name))
+                        })?,
+                )
+            } else {
+                None
+            };
             let mode = property_u32(&layer.properties, PropertyIdentifier::PropMode).unwrap_or(0);
             if mode != 0 && mode != 28 {
                 return Err(Error::Unsupported(format!(
@@ -68,8 +80,11 @@ impl Codec for XcfCodec {
                     let Some(pixel) = layer.pixel(x, y) else {
                         continue;
                     };
+                    let mask_opacity = mask.and_then(|mask| mask.opacity(x, y)).unwrap_or(255);
+                    let effective_opacity =
+                        (u32::from(opacity) * u32::from(mask_opacity)).div_ceil(255) as u8;
                     let index = (canvas_y as usize * xcf.width() as usize + canvas_x as usize) * 4;
-                    source_over(&mut pixels[index..index + 4], pixel.0, opacity);
+                    source_over(&mut pixels[index..index + 4], pixel.0, effective_opacity);
                 }
             }
         }
@@ -178,6 +193,56 @@ mod tests {
             .unwrap();
         assert_eq!(image.dimensions(), (2, 1));
         assert_eq!(image.as_rgba(), &[255, 127, 127, 255, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn applied_layer_mask_controls_alpha() {
+        let mut bytes = b"gimp xcf file\0".to_vec();
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&0_u32.to_be_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let layer_pointer = bytes.len();
+        bytes.extend_from_slice(&[0; 8]);
+        let layer_offset = bytes.len();
+        bytes[layer_pointer..layer_pointer + 4]
+            .copy_from_slice(&(layer_offset as u32).to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&2_u32.to_be_bytes());
+        bytes.extend_from_slice(b"L\0");
+        bytes.extend_from_slice(&11_u32.to_be_bytes());
+        bytes.extend_from_slice(&4_u32.to_be_bytes());
+        bytes.extend_from_slice(&1_u32.to_be_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        let hierarchy_offset = bytes.len() + 8;
+        let layer_hierarchy = hierarchy(hierarchy_offset, 4, &[255, 0, 0, 255]);
+        let mask_offset = hierarchy_offset + layer_hierarchy.len();
+        let mask_hierarchy = hierarchy(mask_offset, 1, &[0]);
+        bytes.extend_from_slice(&(hierarchy_offset as u32).to_be_bytes());
+        bytes.extend_from_slice(&(mask_offset as u32).to_be_bytes());
+        bytes.extend_from_slice(&layer_hierarchy);
+        bytes.extend_from_slice(&mask_hierarchy);
+
+        let image = XcfCodec.decode(&bytes, &DecodeOptions::default()).unwrap();
+        assert_eq!(image.as_rgba(), &[0, 0, 0, 0]);
+    }
+
+    fn hierarchy(offset: usize, channels: u32, samples: &[u8]) -> Vec<u8> {
+        assert_eq!(channels as usize, samples.len());
+        let mut output = Vec::new();
+        output.extend_from_slice(&1_u32.to_be_bytes());
+        output.extend_from_slice(&1_u32.to_be_bytes());
+        output.extend_from_slice(&channels.to_be_bytes());
+        output.extend_from_slice(&((offset + 16) as u32).to_be_bytes());
+        output.extend_from_slice(&1_u32.to_be_bytes());
+        output.extend_from_slice(&1_u32.to_be_bytes());
+        output.extend_from_slice(&((offset + 28) as u32).to_be_bytes());
+        for sample in samples {
+            output.extend_from_slice(&[255, *sample]);
+        }
+        output
     }
 
     #[test]

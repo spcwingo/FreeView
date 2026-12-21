@@ -13,3 +13,6 @@ legacy-export = []
 [dependencies]
 fv_core.workspace = true
 fv_plugin_api.workspace = true
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true

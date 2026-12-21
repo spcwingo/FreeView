@@ -57,7 +57,9 @@ impl Codec for MrsidCodec {
         }
         #[cfg(not(feature = "mrsid"))]
         {
-            Err(Error::Unsupported("MrSID support not compiled. Enable 'mrsid' feature.".into()))
+            Err(Error::Unsupported(
+                "MrSID support not compiled. Enable 'mrsid' feature.".into(),
+            ))
         }
     }
 }
@@ -271,7 +273,9 @@ use mrsid_win::decode_mrsid;
 
 #[cfg(not(all(windows, feature = "mrsid")))]
 fn decode_mrsid(_path: &Path) -> Result<Image> {
-    Err(Error::Unsupported("MrSID decoding requires Windows + mrsid feature".into()))
+    Err(Error::Unsupported(
+        "MrSID decoding requires Windows + mrsid feature".into(),
+    ))
 }
 
 #[cfg(test)]

@@ -8,3 +8,4 @@ publish.workspace = true
 8bf = []
 
 [dependencies]
+fv_core.workspace = true

@@ -1,15 +1,24 @@
+mod builtins;
+pub mod filter_factory;
+mod settings;
+
+pub use builtins::{ColorBalancePlugin, VignettePlugin};
+pub use filter_factory::{FilterFactoryError, FilterFactoryVM};
+pub use settings::{PluginManager, PluginSettings, PluginSettingsStore, PluginStatus};
+
 use fv_core::{Error, Image, Result};
-use fv_effects::SwapColors;
+use serde::{Deserialize, Serialize};
 
 /// Plugin trait for native FreeView plugins
 pub trait Plugin: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn category(&self) -> &'static str;
+    fn name(&self) -> &str;
+    fn category(&self) -> &str;
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image>;
 }
 
 /// Parameters for plugin operations
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PluginParams {
     pub strength: f32,
     pub radius: u32,
@@ -18,6 +27,12 @@ pub struct PluginParams {
     pub levels: u8,
     pub mode: u8,
     pub custom: std::collections::HashMap<String, f32>,
+    /// Filter Factory source containing R/G/B/A expressions.
+    pub script: Option<String>,
+    /// The eight Filter Factory control values exposed by `ctl` and `val`.
+    pub controls: [i32; 8],
+    /// Seed for deterministic Filter Factory `rnd` expressions.
+    pub seed: u64,
 }
 
 /// Built-in plugin registry
@@ -27,19 +42,19 @@ pub struct PluginRegistry {
 
 impl Default for PluginRegistry {
     fn default() -> Self {
-        let mut registry = Self { plugins: Vec::new() };
-        
+        let mut registry = Self {
+            plugins: Vec::new(),
+        };
+
         registry.register(Box::new(HarrysFiltersPlugin));
         registry.register(Box::new(PopArtPlugin));
         registry.register(Box::new(FiltersUnlimitedPlugin));
         registry.register(Box::new(ThreeDMakerPlugin));
         registry.register(Box::new(AfhBevelPlugin));
-        
-        #[cfg(feature = "filter-factory")]
-        {
-            registry.register(Box::new(FilterFactoryPlugin));
-        }
-        
+        registry.register(Box::new(ColorBalancePlugin));
+        registry.register(Box::new(VignettePlugin));
+        registry.register(Box::new(FilterFactoryPlugin));
+
         registry
     }
 }
@@ -48,19 +63,29 @@ impl PluginRegistry {
     pub fn new() -> Self {
         Default::default()
     }
-    
+
     pub fn register(&mut self, plugin: Box<dyn Plugin>) {
         self.plugins.push(plugin);
     }
-    
+
+    pub fn extend(&mut self, other: PluginRegistry) {
+        self.plugins.extend(other.plugins);
+    }
+
     pub fn get(&self, name: &str) -> Option<&dyn Plugin> {
-        self.plugins.iter().find(|p| p.name() == name).map(|b| b.as_ref())
+        self.plugins
+            .iter()
+            .find(|p| p.name() == name)
+            .map(|b| b.as_ref())
     }
-    
-    pub fn list(&self) -> Vec<(&'static str, &'static str)> {
-        self.plugins.iter().map(|p| (p.name(), p.category())).collect()
+
+    pub fn list(&self) -> Vec<(&str, &str)> {
+        self.plugins
+            .iter()
+            .map(|p| (p.name(), p.category()))
+            .collect()
     }
-    
+
     pub fn apply(&self, name: &str, image: &Image, params: &PluginParams) -> Result<Image> {
         self.get(name)
             .ok_or_else(|| Error::Unsupported(format!("Plugin '{}' not found", name)))?
@@ -72,9 +97,13 @@ impl PluginRegistry {
 pub struct HarrysFiltersPlugin;
 
 impl Plugin for HarrysFiltersPlugin {
-    fn name(&self) -> &'static str { "Harry's Filters" }
-    fn category(&self) -> &'static str { "Artistic" }
-    
+    fn name(&self) -> &'static str {
+        "Harry's Filters"
+    }
+    fn category(&self) -> &'static str {
+        "Artistic"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
         match params.mode {
             0 => self.mosaic(image, params.block),
@@ -93,7 +122,7 @@ impl HarrysFiltersPlugin {
         let rgba = out.as_rgba_mut();
         let (w, h) = image.dimensions();
         let w = w as usize;
-        
+
         for y in (0..h as usize).step_by(block) {
             for x in (0..w).step_by(block) {
                 let mut r = 0u32;
@@ -135,39 +164,39 @@ impl HarrysFiltersPlugin {
         }
         Ok(out)
     }
-    
+
     fn glass(&self, image: &Image, strength: f32) -> Result<Image> {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
-        
+
         let mut out = image.clone();
         let src = image.as_rgba();
-        let mut dst = out.as_rgba_mut();
+        let dst = out.as_rgba_mut();
         let (w, h) = image.dimensions();
         let w = w as usize;
         let h = h as usize;
         let max_disp = (strength * 8.0) as i32;
-        
+
         for y in 0..h {
             for x in 0..w {
                 let mut hasher = DefaultHasher::new();
                 (x, y).hash(&mut hasher);
                 let hash = hasher.finish();
-                
+
                 let dx = ((hash as i32) % (max_disp * 2 + 1)) - max_disp;
                 let dy = (((hash >> 16) as i32) % (max_disp * 2 + 1)) - max_disp;
-                
+
                 let sx = (x as i32 + dx).clamp(0, w as i32 - 1) as usize;
                 let sy = (y as i32 + dy).clamp(0, h as i32 - 1) as usize;
-                
+
                 let src_idx = (sy * w + sx) * 4;
                 let dst_idx = (y * w + x) * 4;
-                dst[dst_idx..dst_idx+4].copy_from_slice(&src[src_idx..src_idx+4]);
+                dst[dst_idx..dst_idx + 4].copy_from_slice(&src[src_idx..src_idx + 4]);
             }
         }
         Ok(out)
     }
-    
+
     fn weave(&self, image: &Image, strength: f32) -> Result<Image> {
         let mut out = image.clone();
         let rgba = out.as_rgba_mut();
@@ -175,14 +204,14 @@ impl HarrysFiltersPlugin {
         let w = w as usize;
         let h = h as usize;
         let line_freq = (4.0 + strength * 4.0) as usize;
-        
+
         for y in 0..h {
             for x in 0..w {
                 let is_horizontal = y % line_freq == 0;
                 let is_vertical = x % line_freq == 0;
                 if is_horizontal || is_vertical {
                     let idx = (y * w + x) * 4;
-                    let factor = (1.0 - strength * 0.3) as f32;
+                    let factor = 1.0 - strength * 0.3;
                     rgba[idx] = (rgba[idx] as f32 * factor) as u8;
                     rgba[idx + 1] = (rgba[idx + 1] as f32 * factor) as u8;
                     rgba[idx + 2] = (rgba[idx + 2] as f32 * factor) as u8;
@@ -191,30 +220,30 @@ impl HarrysFiltersPlugin {
         }
         Ok(out)
     }
-    
+
     fn fabric(&self, image: &Image, strength: f32) -> Result<Image> {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
-        
+
         const FABRIC_SEED: u64 = 0x464142524943;
-        
+
         let mut out = image.clone();
         let src = image.as_rgba();
-        let mut dst = out.as_rgba_mut();
+        let dst = out.as_rgba_mut();
         let (w, h) = image.dimensions();
         let w = w as usize;
         let h = h as usize;
-        
+
         for y in 0..h {
             for x in 0..w {
                 let mut hasher = DefaultHasher::new();
                 (x, y, FABRIC_SEED).hash(&mut hasher);
                 let noise = (hasher.finish() % 256) as u8;
                 let noise_f = noise as f32 / 255.0;
-                
+
                 let idx = (y * w + x) * 4;
                 let blend = strength * noise_f * 0.3;
-                
+
                 dst[idx] = (src[idx] as f32 * (1.0 - blend) + noise as f32 * blend) as u8;
                 dst[idx + 1] = (src[idx + 1] as f32 * (1.0 - blend) + noise as f32 * blend) as u8;
                 dst[idx + 2] = (src[idx + 2] as f32 * (1.0 - blend) + noise as f32 * blend) as u8;
@@ -229,28 +258,29 @@ impl HarrysFiltersPlugin {
 pub struct PopArtPlugin;
 
 impl Plugin for PopArtPlugin {
-    fn name(&self) -> &'static str { "PopArt" }
-    fn category(&self) -> &'static str { "Artistic" }
-    
+    fn name(&self) -> &'static str {
+        "PopArt"
+    }
+    fn category(&self) -> &'static str {
+        "Artistic"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
         let levels = params.levels.max(2) as usize;
         let mut out = image.clone();
         let rgba = out.as_rgba_mut();
-        let (w, h) = image.dimensions();
-        let w = w as usize;
-        let h = h as usize;
         let step = 256 / levels;
-        
+
         for pixel in rgba.chunks_exact_mut(4) {
-            for channel in 0..3 {
-                let val = pixel[channel] as usize;
+            for channel in pixel.iter_mut().take(3) {
+                let val = *channel as usize;
                 let quantized = (val / step) * step + step / 2;
-                pixel[channel] = quantized.clamp(0, 255) as u8;
+                *channel = quantized.clamp(0, 255) as u8;
             }
             let avg = (pixel[0] as f32 + pixel[1] as f32 + pixel[2] as f32) / 3.0;
-            for channel in 0..3 {
-                let diff = pixel[channel] as f32 - avg;
-                pixel[channel] = (avg + diff * 1.5).clamp(0.0, 255.0) as u8;
+            for channel in pixel.iter_mut().take(3) {
+                let diff = *channel as f32 - avg;
+                *channel = (avg + diff * 1.5).clamp(0.0, 255.0) as u8;
             }
         }
         Ok(out)
@@ -261,9 +291,13 @@ impl Plugin for PopArtPlugin {
 pub struct FiltersUnlimitedPlugin;
 
 impl Plugin for FiltersUnlimitedPlugin {
-    fn name(&self) -> &'static str { "Filters Unlimited" }
-    fn category(&self) -> &'static str { "Filters" }
-    
+    fn name(&self) -> &'static str {
+        "Filters Unlimited"
+    }
+    fn category(&self) -> &'static str {
+        "Filters"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
         match params.mode {
             0 => self.emboss(image),
@@ -278,35 +312,23 @@ impl Plugin for FiltersUnlimitedPlugin {
 impl FiltersUnlimitedPlugin {
     fn emboss(&self, image: &Image) -> Result<Image> {
         use fv_effects::convolve;
-        let kernel = [
-            -2, -1, 0,
-            -1,  1, 1,
-             0,  1, 2,
-        ];
+        let kernel = [-2, -1, 0, -1, 1, 1, 0, 1, 2];
         Ok(convolve(image, kernel, 128))
     }
-    
+
     fn edge_detect(&self, image: &Image) -> Result<Image> {
         use fv_effects::convolve;
-        let kernel = [
-            -1, -1, -1,
-            -1,  8, -1,
-            -1, -1, -1,
-        ];
+        let kernel = [-1, -1, -1, -1, 8, -1, -1, -1, -1];
         Ok(convolve(image, kernel, 0))
     }
-    
+
     fn sharpen(&self, image: &Image, amount: f32) -> Result<Image> {
         let amount = amount.clamp(0.0, 2.0);
-        let kernel = [
-            0, -1, 0,
-            -1, 5 + (amount * 4.0) as i32, -1,
-            0, -1, 0,
-        ];
+        let kernel = [0, -1, 0, -1, 5 + (amount * 4.0) as i32, -1, 0, -1, 0];
         use fv_effects::convolve;
         Ok(convolve(image, kernel, 0))
     }
-    
+
     fn blur(&self, image: &Image, radius: u32) -> Result<Image> {
         use fv_effects::gaussian_blur;
         gaussian_blur(image, radius as f64 * 0.5)
@@ -317,32 +339,41 @@ impl FiltersUnlimitedPlugin {
 pub struct ThreeDMakerPlugin;
 
 impl Plugin for ThreeDMakerPlugin {
-    fn name(&self) -> &'static str { "3DMaker" }
-    fn category(&self) -> &'static str { "3D" }
-    
+    fn name(&self) -> &'static str {
+        "3DMaker"
+    }
+    fn category(&self) -> &'static str {
+        "3D"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
         let depth = params.strength.clamp(0.0, 1.0) * 50.0;
-        let angle = params.custom.get("angle").copied().unwrap_or(45.0).to_radians();
-        
+        let angle = params
+            .custom
+            .get("angle")
+            .copied()
+            .unwrap_or(45.0)
+            .to_radians();
+
         let mut out = image.clone();
         let src = image.as_rgba();
-        let mut dst = out.as_rgba_mut();
+        let dst = out.as_rgba_mut();
         let (w, h) = image.dimensions();
         let w = w as usize;
         let h = h as usize;
-        
+
         let dx = (angle.cos() * depth) as i32;
         let dy = (angle.sin() * depth) as i32;
-        
+
         for y in 0..h {
             for x in 0..w {
                 let sx = x as i32 - dx;
                 let sy = y as i32 - dy;
-                
+
                 if sx >= 0 && sx < w as i32 && sy >= 0 && sy < h as i32 {
                     let src_idx = (sy as usize * w + sx as usize) * 4;
                     let dst_idx = (y * w + x) * 4;
-                    
+
                     dst[dst_idx] = (src[src_idx] as f32 * 0.5) as u8;
                     dst[dst_idx + 1] = (src[src_idx + 1] as f32 * 0.5) as u8;
                     dst[dst_idx + 2] = (src[src_idx + 2] as f32 * 0.5) as u8;
@@ -350,7 +381,7 @@ impl Plugin for ThreeDMakerPlugin {
                 }
             }
         }
-        
+
         for i in (0..dst.len()).step_by(4) {
             let alpha = src[i + 3] as f32 / 255.0;
             if alpha > 0.0 {
@@ -360,7 +391,7 @@ impl Plugin for ThreeDMakerPlugin {
                 dst[i + 3] = 255;
             }
         }
-        
+
         Ok(out)
     }
 }
@@ -369,73 +400,86 @@ impl Plugin for ThreeDMakerPlugin {
 pub struct AfhBevelPlugin;
 
 impl Plugin for AfhBevelPlugin {
-    fn name(&self) -> &'static str { "AfhBevel" }
-    fn category(&self) -> &'static str { "3D" }
-    
+    fn name(&self) -> &'static str {
+        "AfhBevel"
+    }
+    fn category(&self) -> &'static str {
+        "3D"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
         let depth = params.strength.clamp(0.0, 1.0) * 30.0;
-        let angle = params.custom.get("angle").copied().unwrap_or(135.0).to_radians();
-        
+        let angle = params
+            .custom
+            .get("angle")
+            .copied()
+            .unwrap_or(135.0)
+            .to_radians();
+
         use fv_effects::convolve;
         let cos_a = angle.cos();
         let sin_a = angle.sin();
         let d = depth as i32;
-        
+
         let kernel = [
-            -(d as f32 * cos_a).round() as i32, -d, -(d as f32 * sin_a).round() as i32,
-            -d, 1 + 2 * d, d,
-            -(d as f32 * sin_a).round() as i32, d, (d as f32 * cos_a).round() as i32,
+            -(d as f32 * cos_a).round() as i32,
+            -d,
+            -(d as f32 * sin_a).round() as i32,
+            -d,
+            1 + 2 * d,
+            d,
+            -(d as f32 * sin_a).round() as i32,
+            d,
+            (d as f32 * cos_a).round() as i32,
         ];
-        
+
         let mut result = convolve(image, kernel, 128);
-        
+
         let rgba = result.as_rgba_mut();
         for pixel in rgba.chunks_exact_mut(4) {
             let avg = (pixel[0] as i32 + pixel[1] as i32 + pixel[2] as i32) / 3;
             let diff = avg - 128;
-            for c in 0..3 {
-                pixel[c] = (128 + diff).clamp(0, 255) as u8;
+            for channel in pixel.iter_mut().take(3) {
+                *channel = (128 + diff).clamp(0, 255) as u8;
             }
         }
-        
+
         Ok(result)
     }
 }
 
-/// Filter Factory VM - runs Filter Factory scripts
-#[cfg(feature = "filter-factory")]
+/// Filter Factory VM - runs native R/G/B/A expression scripts.
 pub struct FilterFactoryPlugin;
 
-#[cfg(feature = "filter-factory")]
 impl Plugin for FilterFactoryPlugin {
-    fn name(&self) -> &'static str { "Filter Factory" }
-    fn category(&self) -> &'static str { "Advanced" }
-    
+    fn name(&self) -> &'static str {
+        "Filter Factory"
+    }
+    fn category(&self) -> &'static str {
+        "Advanced"
+    }
+
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
-        use fv_plugin_runtime::filter_factory::FilterFactoryVM;
-        
-        let script = params.custom.get("script")
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-            
-        if script.is_empty() {
+        let Some(script) = params
+            .script
+            .as_deref()
+            .filter(|script| !script.trim().is_empty())
+        else {
             return Ok(image.clone());
-        }
-        
-        let mut vm = FilterFactoryVM::new();
-        vm.compile(&script).map_err(|e| Error::Plugin(format!("Filter Factory compile error: {}", e)))?;
-        
-        let (w, h) = image.dimensions();
-        let mut data = vec![0u8; (w * h * 4) as usize];
-        let rgba = image.as_rgba();
-        data.copy_from_slice(rgba);
-        
-        vm.set_input(&data, w as i32, h as i32);
-        vm.run().map_err(|e| Error::Plugin(format!("Filter Factory runtime error: {}", e)))?;
-        
-        let output = vm.get_output();
-        let mut out = Image::new(w, h, output)?;
-        Ok(out)
+        };
+
+        let mut vm = FilterFactoryVM::from_script(script)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        vm.set_controls(params.controls);
+        vm.set_seed(params.seed);
+        let (width, height) = image.dimensions();
+        vm.set_input(image.as_rgba(), width as i32, height as i32);
+        vm.run()
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+
+        let mut output = Image::new(width, height, vm.get_output().to_vec())?;
+        output.set_dpi(image.dpi());
+        Ok(output)
     }
 }
 
@@ -461,9 +505,13 @@ struct Plugin8bfWrapper(fv_8bf::Plugin);
 
 #[cfg(feature = "8bf")]
 impl Plugin for Plugin8bfWrapper {
-    fn name(&self) -> &'static str { self.0.name() }
-    fn category(&self) -> &'static str { "8BF" }
-    fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn category(&self) -> &str {
+        "8BF"
+    }
+    fn apply(&self, image: &Image, _params: &PluginParams) -> Result<Image> {
         self.0.run(image)
     }
 }
@@ -472,11 +520,11 @@ impl Plugin for Plugin8bfWrapper {
 mod tests {
     use super::*;
     use fv_core::Image;
-    
+
     fn test_image() -> Image {
-        Image::new(16, 16, vec![128u8; 16*16*4]).unwrap()
+        Image::new(16, 16, vec![128u8; 16 * 16 * 4]).unwrap()
     }
-    
+
     #[test]
     fn test_plugin_registry() {
         let registry = PluginRegistry::default();
@@ -484,41 +532,77 @@ mod tests {
         assert!(!plugins.is_empty());
         assert!(plugins.iter().any(|(n, _)| *n == "Harry's Filters"));
         assert!(plugins.iter().any(|(n, _)| *n == "PopArt"));
+        assert!(plugins.iter().any(|(n, _)| *n == "Color Balance"));
+        assert!(plugins.iter().any(|(n, _)| *n == "Vignette"));
+        assert!(plugins.iter().any(|(n, _)| *n == "Filter Factory"));
     }
-    
+
     #[test]
     fn test_harrys_mosaic() {
         let img = test_image();
         let plugin = HarrysFiltersPlugin;
-        let params = PluginParams { mode: 0, block: 4, ..Default::default() };
+        let params = PluginParams {
+            mode: 0,
+            block: 4,
+            ..Default::default()
+        };
         let result = plugin.apply(&img, &params);
         assert!(result.is_ok());
     }
-    
+
     #[test]
     fn test_popart() {
         let img = test_image();
         let plugin = PopArtPlugin;
-        let params = PluginParams { levels: 4, ..Default::default() };
+        let params = PluginParams {
+            levels: 4,
+            ..Default::default()
+        };
         let result = plugin.apply(&img, &params);
         assert!(result.is_ok());
     }
-    
+
     #[test]
     fn test_3dmaker() {
         let img = test_image();
         let plugin = ThreeDMakerPlugin;
-        let params = PluginParams { strength: 0.5, ..Default::default() };
+        let params = PluginParams {
+            strength: 0.5,
+            ..Default::default()
+        };
         let result = plugin.apply(&img, &params);
         assert!(result.is_ok());
     }
-    
+
     #[test]
     fn test_afhbevel() {
         let img = test_image();
         let plugin = AfhBevelPlugin;
-        let params = PluginParams { strength: 0.5, ..Default::default() };
+        let params = PluginParams {
+            strength: 0.5,
+            ..Default::default()
+        };
         let result = plugin.apply(&img, &params);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_filter_factory_plugin_with_controls_and_metadata() {
+        let mut img = Image::new(1, 1, vec![10, 20, 30, 40]).unwrap();
+        img.set_dpi(Some((300, 300)));
+        let params = PluginParams {
+            script: Some("R: 255-r; G: ctl(0); B: val(1, 0, 100)".into()),
+            controls: [70, 50, 0, 0, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        let output = FilterFactoryPlugin.apply(&img, &params).unwrap();
+        assert_eq!(output.as_rgba(), &[245, 70, 20, 40]);
+        assert_eq!(output.dpi(), Some((300, 300)));
+        assert_eq!(
+            FilterFactoryPlugin
+                .apply(&img, &Default::default())
+                .unwrap(),
+            img
+        );
     }
 }

@@ -14,3 +14,4 @@ legacy-export = []
 fv_core.workspace = true
 fv_plugin_api.workspace = true
 fv_document.workspace = true
+fv_lcms.workspace = true

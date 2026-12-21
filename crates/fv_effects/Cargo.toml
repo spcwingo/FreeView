@@ -10,3 +10,6 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 fv_core.workspace = true
 fv_plugin_api.workspace = true
+memmap2 = "0.9.12"
+rayon = "1.12.0"
+fv_paint.workspace = true

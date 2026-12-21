@@ -51,6 +51,52 @@ impl Default for TextStyle {
     }
 }
 
+/// Measures the laid-out text bounds in canvas pixels without drawing it.
+pub fn measure_text(text: &str, style: TextStyle) -> Result<(i32, i32)> {
+    if text.is_empty() {
+        return Err(Error::Invalid("paint text must not be empty".into()));
+    }
+    if !style.size.is_finite() || !(1.0..=512.0).contains(&style.size) {
+        return Err(Error::Invalid(
+            "paint text size must be between 1 and 512 pixels".into(),
+        ));
+    }
+    let fonts = Fonts::new(
+        1.0,
+        2048,
+        AlphaFromCoverage::Linear,
+        egui::FontDefinitions::default(),
+    );
+    let galley = fonts.layout_job(text_layout_job(text, style));
+    let bold_offset = (style.size / 24.0).round().max(1.0);
+    Ok((
+        (galley.size().x + bold_offset).ceil() as i32,
+        galley.size().y.ceil() as i32,
+    ))
+}
+
+fn text_layout_job(text: &str, style: TextStyle) -> LayoutJob {
+    let color = Color32::from_rgba_unmultiplied(
+        style.color[0],
+        style.color[1],
+        style.color[2],
+        style.color[3],
+    );
+    let underline_width = (style.size / 16.0).round().max(1.0);
+    let format = TextFormat {
+        font_id: FontId::new(style.size, style.family.egui_family()),
+        color,
+        italics: style.italic,
+        underline: if style.underline {
+            Stroke::new(underline_width, color)
+        } else {
+            Stroke::NONE
+        },
+        ..Default::default()
+    };
+    LayoutJob::simple_format(text.to_owned(), format)
+}
+
 /// Rasterize text with egui's bundled fonts and blend it into the canvas.
 ///
 /// The origin is the top-left of the text layout. Multi-line text and clipping at
@@ -77,25 +123,7 @@ pub fn draw_text(
         AlphaFromCoverage::Linear,
         egui::FontDefinitions::default(),
     );
-    let color = Color32::from_rgba_unmultiplied(
-        style.color[0],
-        style.color[1],
-        style.color[2],
-        style.color[3],
-    );
-    let underline_width = (style.size / 16.0).round().max(1.0);
-    let format = TextFormat {
-        font_id: FontId::new(style.size, style.family.egui_family()),
-        color,
-        italics: style.italic,
-        underline: if style.underline {
-            Stroke::new(underline_width, color)
-        } else {
-            Stroke::NONE
-        },
-        ..Default::default()
-    };
-    let galley = fonts.layout_job(LayoutJob::simple_format(text.to_owned(), format));
+    let galley = fonts.layout_job(text_layout_job(text, style));
     let atlas_handle = fonts.texture_atlas();
     let atlas = atlas_handle.lock();
     let atlas_image = atlas.image();
@@ -326,6 +354,11 @@ mod tests {
         };
         let mut multiline = Image::solid(90, 65, [0, 0, 0, 0]).unwrap();
         draw_text(&mut multiline, (2, 1), "A\nB", style).unwrap();
+        let (single_width, single_height) = measure_text("Hg", style).unwrap();
+        let (_, multi_height) = measure_text("H\ng", style).unwrap();
+        assert!(single_width > 0);
+        assert!(single_height >= style.size as i32);
+        assert!(multi_height > single_height);
         let lowest_ink_row = (0..multiline.height())
             .rev()
             .find(|&y| {

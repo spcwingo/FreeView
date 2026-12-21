@@ -33,6 +33,7 @@ enum Operation {
     Effect(u8, i32, i32),
     SwapBlackWhite,
     ReplaceColor([u8; 3], [u8; 3], u8, u8),
+    RgbFactor(f64, f64, f64),
     SetDpi(u32, u32),
     Convert(PathBuf),
     Info(PathBuf, InfoMode),
@@ -44,6 +45,16 @@ enum Operation {
     Append(PathBuf),
     JpegRotate(fv_jpeg::JpegOptions),
     Capture(fv_capture::CaptureMode),
+    Thumbnail(u32),
+    SaveList(PathBuf),
+    OutList(PathBuf),
+    KillMeSoftly,
+    Print(Option<String>, fv_print::PrintOptions),
+    Scan {
+        output: PathBuf,
+        pages: bool,
+        options: fv_scan::ScanOptions,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +96,12 @@ impl Default for Program {
 impl Program {
     fn has_headless_action(&self) -> bool {
         self.operations.iter().any(|operation| {
+            if matches!(operation, Operation::Capture(_)) {
+                return self
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op, Operation::Convert(_)));
+            }
             matches!(
                 operation,
                 Operation::Convert(_)
@@ -96,7 +113,11 @@ impl Program {
                     | Operation::Extract(_, _)
                     | Operation::Append(_)
                     | Operation::JpegRotate(_)
-                    | Operation::Capture(_)
+                    | Operation::SaveList(_)
+                    | Operation::OutList(_)
+                    | Operation::KillMeSoftly
+                    | Operation::Print(..)
+                    | Operation::Scan { .. }
             )
         })
     }
@@ -122,18 +143,64 @@ const USAGE: &str = concat!(
     "  --help, -h, /help, /?       Show this help and exit\n",
     "  --version, -V, /version     Show the version and exit\n",
     "  /convert=PATH               Convert input images without opening the GUI\n",
+    "  /thumbnail=SIZE             Create a fitted PNG with /convert=OUTPUT.png\n",
     "  /info=PATH                  Write image metadata without opening the GUI\n",
     "  /fullinfo, /shortinfo       Select detailed or brief metadata output\n",
     "  /resize=(WIDTH,HEIGHT)      Resize by pixels; append p for percentages\n",
     "  /aspectratio                Preserve aspect ratio when resizing\n",
     "  /resample                   Use Lanczos3 resampling\n",
+    "  /rgbfactor=(R,G,B)          Scale RGB channels (nonnegative factors)\n",
+    "  /dpi=(X,Y), /dpi=N          Set image DPI; /scandpi controls scan resolution\n",
     "  /slideshow=PATH             Play a directory, image pattern, or .txt/.lst file\n",
     "  /closeslideshow             Exit after the last slideshow image\n",
+    "  /transition=TYPE            Slideshow transition: none, fade, wipe, slide, zoom\n",
+    "  /transitionduration=MS      Slideshow transition duration in milliseconds\n",
     "  /fs                         Start in fullscreen mode\n",
     "  /thumbs                     Show thumbnails\n",
     "  /cmdexit                    Do not open the GUI after command processing\n",
-    "  /silent                     Suppress error messages\n"
+    "  /silent                     Suppress error messages\n",
+    "  /scan=OUTPUT.png            Scan one page using SANE\n",
+    "  /scanpages=OUTPUT%04d.png   Scan a feeder batch using SANE\n",
+    "  /device=ID, /scandpi=N      Select scanner and resolution\n",
+    "  /scanmode=color|gray|lineart, /scansource=flatbed|adf|duplex\n",
+    "  /pagecount=N, /duplex       Batch size and duplex acquisition\n"
 );
+
+fn scan_output_path(pattern: &Path, index: usize) -> PathBuf {
+    let text = pattern.to_string_lossy();
+    let Some(percent) = text.find('%') else {
+        return pattern.to_path_buf();
+    };
+    let rest = &text[percent + 1..];
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    if rest.chars().nth(digits) != Some('d') {
+        return pattern.to_path_buf();
+    }
+    let width = rest[..digits].parse::<usize>().unwrap_or(0);
+    let replacement = format!("{:0width$}", index + 1, width = width);
+    PathBuf::from(format!(
+        "{}{}{}",
+        &text[..percent],
+        replacement,
+        &rest[digits + 1..]
+    ))
+}
+
+fn update_print_options(program: &mut Program, update: impl FnOnce(&mut fv_print::PrintOptions)) {
+    program.gui = false;
+    if let Some(Operation::Print(_, options)) = program
+        .operations
+        .iter_mut()
+        .rev()
+        .find(|operation| matches!(operation, Operation::Print(..)))
+    {
+        update(options);
+    } else {
+        let mut options = fv_print::PrintOptions::default();
+        update(&mut options);
+        program.operations.push(Operation::Print(None, options));
+    }
+}
 
 pub fn run(arguments: Vec<OsString>) -> Result<()> {
     if arguments
@@ -150,23 +217,72 @@ pub fn run(arguments: Vec<OsString>) -> Result<()> {
         println!("FreeView {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let program = parse(arguments)?;
+    let mut program = parse(arguments)?;
+    if program.gui_options.capture_custom_region
+        && program
+            .operations
+            .iter()
+            .any(|operation| matches!(operation, Operation::Convert(_)))
+    {
+        return Err(Error::Invalid(
+            "interactive region capture with /convert is not supported; capture in the GUI and use Save As".into(),
+        ));
+    }
+    if program
+        .operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::KillMeSoftly))
+    {
+        let count = fv_settings::instance::request_shutdown()
+            .map_err(|error| Error::Invalid(format!("session control failed: {error}")))?;
+        if count == 0 && program.gui {
+            program.gui_options.one_instance = false;
+        } else if count > 0 {
+            program.gui = false;
+        }
+    }
     if program.has_headless_action() {
         execute(&program)
     } else if !program.gui {
+        if program.gui_options.capture_custom_region {
+            return Err(Error::Invalid(
+                "interactive capture mode 4 cannot be used with /cmdexit".into(),
+            ));
+        }
+        if program
+            .operations
+            .iter()
+            .any(|operation| gui_transform(operation, &program).is_some())
+        {
+            return Err(Error::Invalid(
+                "interactive transforms require the GUI, /convert, or /info; they cannot be used with /cmdexit alone".into(),
+            ));
+        }
         Ok(())
-    } else if program.operations.is_empty() {
-        fv_gui::run_with_options(program.inputs, program.gui_options)
-            .map_err(|error| Error::Unsupported(error.to_string()))
+    } else if program.gui_options.thumbnail_browser {
+        match fv_gui::run_thumbnail_browser(program.inputs)
+            .map_err(|error| Error::Unsupported(error.to_string()))?
+        {
+            Some(path) => launch_gui(vec![path], program.gui_options),
+            None => Ok(()),
+        }
     } else {
-        Err(Error::Unsupported(
-            "interactive transform previews require /convert or /info".into(),
-        ))
+        program.gui_options.initial_transforms = program
+            .operations
+            .iter()
+            .filter_map(|operation| gui_transform(operation, &program))
+            .collect::<Result<_>>()?;
+        launch_gui(program.inputs, program.gui_options)
     }
+}
+
+fn launch_gui(inputs: Vec<PathBuf>, options: fv_gui::GuiOptions) -> Result<()> {
+    fv_gui::run_with_options(inputs, options).map_err(|error| Error::Unsupported(error.to_string()))
 }
 
 fn parse(arguments: Vec<OsString>) -> Result<Program> {
     let mut program = Program::default();
+    let mut scan_options = fv_scan::ScanOptions::default();
     for argument in arguments {
         let text = argument
             .to_str()
@@ -175,6 +291,7 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
             let (inputs, times) = slideshow_inputs(value)?;
             program.inputs.extend(inputs);
             program.gui_options.slide_times = times;
+            program.gui_options.slide_times_are_milliseconds = true;
             program.gui_options.slideshow = true;
         } else if option_value(text, "filelist=").is_some() {
             let value = option_value(text, "filelist=").expect("matched option");
@@ -278,8 +395,31 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                 channels[6],
                 channels[7],
             ));
+        } else if let Some(value) = option_value(text, "rgbfactor=") {
+            let values = numbers(value, 3)?;
+            let factors = values
+                .iter()
+                .map(|value| {
+                    let factor = value
+                        .parse::<f64>()
+                        .map_err(|_| Error::Invalid("RGB factors must be numeric".into()))?;
+                    if !factor.is_finite() || factor < 0.0 {
+                        return Err(Error::Invalid(
+                            "RGB factors must be finite and nonnegative".into(),
+                        ));
+                    }
+                    Ok(factor)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            program
+                .operations
+                .push(Operation::RgbFactor(factors[0], factors[1], factors[2]));
         } else if let Some(value) = option_value(text, "dpi=") {
-            let values = numbers(value, 2)?;
+            let values = if value.contains(',') || value.contains('(') {
+                numbers(value, 2)?
+            } else {
+                vec![value.to_owned(), value.to_owned()]
+            };
             program.operations.push(Operation::SetDpi(
                 positive_u32(&values[0], "horizontal DPI")?,
                 positive_u32(&values[1], "vertical DPI")?,
@@ -344,6 +484,110 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
             program
                 .operations
                 .push(Operation::Extract(PathBuf::from(&fields[0]), extension));
+        } else if let Some(value) = option_value(text, "in=") {
+            program.inputs.extend(read_file_list(Path::new(value))?);
+        } else if let Some(value) = option_value(text, "savelist=") {
+            program
+                .operations
+                .push(Operation::SaveList(PathBuf::from(value)));
+        } else if let Some(value) = option_value(text, "print=") {
+            program.gui = false;
+            program.operations.push(Operation::Print(
+                Some(value.to_owned()),
+                fv_print::PrintOptions::default(),
+            ));
+        } else if let Some(value) = option_value(text, "printscale=") {
+            let scale = value
+                .parse::<f32>()
+                .map_err(|_| Error::Invalid("print scale must be a number".into()))?;
+            update_print_options(&mut program, |options| {
+                options.sizing = fv_print::PrintSizing::ScalePercent(scale);
+                options.fit_to_page = false;
+            });
+        } else if let Some(value) = option_value(text, "printsize=") {
+            let (width, height) = value
+                .split_once(['x', 'X'])
+                .ok_or_else(|| Error::Invalid("print size must be WIDTHxHEIGHT".into()))?;
+            let width = width
+                .parse::<u32>()
+                .map_err(|_| Error::Invalid("invalid print width".into()))?;
+            let height = height
+                .parse::<u32>()
+                .map_err(|_| Error::Invalid("invalid print height".into()))?;
+            update_print_options(&mut program, |options| {
+                options.sizing = fv_print::PrintSizing::CustomPixels {
+                    width,
+                    height,
+                    preserve_aspect: true,
+                };
+                options.fit_to_page = false;
+            });
+        } else if let Some(value) = option_value(text, "printalign=") {
+            let (horizontal, vertical) = match value {
+                "topleft" => (
+                    fv_print::PrintAlignment::Start,
+                    fv_print::PrintAlignment::Start,
+                ),
+                "center" => (
+                    fv_print::PrintAlignment::Center,
+                    fv_print::PrintAlignment::Center,
+                ),
+                "bottomright" => (fv_print::PrintAlignment::End, fv_print::PrintAlignment::End),
+                _ => {
+                    return Err(Error::Invalid(
+                        "print alignment must be topleft, center, or bottomright".into(),
+                    ));
+                }
+            };
+            update_print_options(&mut program, |options| {
+                options.horizontal_alignment = horizontal;
+                options.vertical_alignment = vertical;
+            });
+        } else if let Some(value) = option_value(text, "printoffset=") {
+            let (x, y) = value
+                .split_once(',')
+                .ok_or_else(|| Error::Invalid("print offset must be X,Y".into()))?;
+            let x = x
+                .parse::<i64>()
+                .map_err(|_| Error::Invalid("invalid print X offset".into()))?;
+            let y = y
+                .parse::<i64>()
+                .map_err(|_| Error::Invalid("invalid print Y offset".into()))?;
+            update_print_options(&mut program, |options| {
+                options.offset_x = x;
+                options.offset_y = y;
+            });
+        } else if let Some(value) = option_value(text, "printlayout=") {
+            let pages_per_sheet = value
+                .parse::<u8>()
+                .map_err(|_| Error::Invalid("print layout must be a number".into()))?;
+            update_print_options(&mut program, |options| {
+                options.pages_per_sheet = pages_per_sheet;
+            });
+        } else if let Some(value) = option_value(text, "printmargin=") {
+            let values = value
+                .split(',')
+                .map(|part| {
+                    part.parse::<f32>()
+                        .map_err(|_| Error::Invalid("invalid print margin".into()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let [left, top, right, bottom]: [f32; 4] = values.try_into().map_err(|_| {
+                Error::Invalid("print margins must be LEFT,TOP,RIGHT,BOTTOM".into())
+            })?;
+            update_print_options(&mut program, |options| {
+                options.margins_mm = fv_print::MarginsMm {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+            });
+        } else if let Some(value) = option_value(text, "out=") {
+            program.gui = false;
+            program
+                .operations
+                .push(Operation::OutList(PathBuf::from(value)));
         } else if let Some(value) = option_value(text, "append=") {
             program
                 .operations
@@ -388,10 +632,25 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                     write_jfif: flag(11)?,
                 }));
         } else if let Some(value) = option_value(text, "capture=") {
+            if value == "4" {
+                program.gui_options.capture_custom_region = true;
+                continue;
+            }
             let mode = match value {
                 "0" => fv_capture::CaptureMode::FullScreen,
+                "1" => fv_capture::CaptureMode::FullScreen,
                 "2" => fv_capture::CaptureMode::ForegroundWindow,
                 "3" => fv_capture::CaptureMode::ForegroundClient,
+                "4" => unreachable!(),
+                "5" => {
+                    return Err(Error::Unsupported(
+                        "object selection is not available; use capture mode 4 or 7".into(),
+                    ));
+                }
+                "6" => {
+                    program.gui = true;
+                    continue;
+                }
                 _ => {
                     if let Some(rectangle) = value.strip_prefix("7=") {
                         let values = numbers(rectangle, 4)?;
@@ -406,7 +665,52 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                     }
                 }
             };
+            program.gui_options.capture_mode = Some(mode);
             program.operations.push(Operation::Capture(mode));
+        } else if let Some(value) = option_value(text, "thumbnail=") {
+            program
+                .operations
+                .push(Operation::Thumbnail(positive_u32(value, "thumbnail size")?));
+        } else if let Some(value) = option_value(text, "scan=") {
+            program.gui = false;
+            program.operations.push(Operation::Scan {
+                output: PathBuf::from(value),
+                pages: false,
+                options: scan_options.clone(),
+            });
+        } else if let Some(value) = option_value(text, "scanpages=") {
+            program.gui = false;
+            program.operations.push(Operation::Scan {
+                output: PathBuf::from(value),
+                pages: true,
+                options: scan_options.clone(),
+            });
+        } else if let Some(value) = option_value(text, "device=") {
+            scan_options.device = value.to_owned();
+        } else if let Some(value) = option_value(text, "scandpi=") {
+            scan_options.resolution = positive_u32(value, "scan resolution")?;
+        } else if let Some(value) = option_value(text, "scanmode=") {
+            scan_options.mode = match value.to_ascii_lowercase().as_str() {
+                "color" | "colour" => fv_scan::ScanMode::Color,
+                "gray" | "grey" | "grayscale" | "greyscale" => fv_scan::ScanMode::Gray,
+                "lineart" | "bw" => fv_scan::ScanMode::Lineart,
+                _ => return Err(Error::Invalid(format!("invalid scan mode: {value}"))),
+            };
+        } else if let Some(value) = option_value(text, "scansource=") {
+            scan_options.source = match value.to_ascii_lowercase().as_str() {
+                "flatbed" | "fb" => fv_scan::ScanSource::Flatbed,
+                "adf" | "feeder" => fv_scan::ScanSource::AutoDocumentFeeder,
+                "duplex" | "adf_duplex" => {
+                    scan_options.duplex = true;
+                    fv_scan::ScanSource::AutoDocumentFeeder
+                }
+                _ => return Err(Error::Invalid(format!("invalid scan source: {value}"))),
+            };
+        } else if let Some(value) = option_value(text, "pagecount=") {
+            scan_options.batch_count = Some(positive_u32(value, "scan page count")?);
+        } else if text == "/duplex" {
+            scan_options.duplex = true;
+            scan_options.source = fv_scan::ScanSource::AutoDocumentFeeder;
         } else if let Some(value) = option_value(text, "convert=") {
             program.gui = false;
             program
@@ -417,6 +721,22 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
             program
                 .operations
                 .push(Operation::Info(PathBuf::from(value), InfoMode::Normal));
+        } else if let Some(value) = option_value(text, "transition=") {
+            program.gui_options.transition = Some(match value {
+                "none" => fv_settings::SlideshowTransition::None,
+                "fade" => fv_settings::SlideshowTransition::Fade,
+                "wipe" => fv_settings::SlideshowTransition::Wipe,
+                "slide" => fv_settings::SlideshowTransition::Slide,
+                "zoom" => fv_settings::SlideshowTransition::Zoom,
+                _ => {
+                    return Err(Error::Invalid(format!(
+                        "invalid slideshow transition: {value}"
+                    )));
+                }
+            });
+        } else if let Some(value) = option_value(text, "transitionduration=") {
+            program.gui_options.transition_duration_ms =
+                Some(positive_u32(value, "slideshow transition duration")?);
         } else if let Some(value) = option_value(text, "page=") {
             program.page = integer(value, "page")?;
         } else if let Some(value) = option_value(text, "jpgq=") {
@@ -436,7 +756,31 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
             program.save.transparent = Some(color);
         } else {
             match text {
-                "/thumbs" => program.gui_options.thumbnails = true,
+                "/print" => {
+                    program.gui = false;
+                    program
+                        .operations
+                        .push(Operation::Print(None, fv_print::PrintOptions::default()));
+                }
+                "/printfit" => update_print_options(&mut program, |options| {
+                    options.sizing = fv_print::PrintSizing::FitToPage;
+                    options.fit_to_page = true;
+                }),
+                "/printoriginal" => update_print_options(&mut program, |options| {
+                    options.sizing = fv_print::PrintSizing::OriginalPhysicalSize;
+                    options.fit_to_page = false;
+                }),
+                "/killmesoftly" => program.operations.push(Operation::KillMeSoftly),
+                "/one" => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        program.gui_options.one_instance = true;
+                    }
+                }
+                "/thumbs" => {
+                    program.gui_options.thumbnails = true;
+                    program.gui_options.thumbnail_browser = true;
+                }
                 "/fs" => program.gui_options.fullscreen = true,
                 "/fs_exit" => {
                     program.gui_options.fullscreen = true;
@@ -464,17 +808,41 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
             }
         }
     }
+    if program
+        .operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::Thumbnail(_)))
+        && !program
+            .operations
+            .iter()
+            .any(|operation| matches!(operation, Operation::Convert(_)))
+    {
+        return Err(Error::Invalid("/thumbnail requires /convert".into()));
+    }
+    for operation in &mut program.operations {
+        if let Operation::Scan { options, pages, .. } = operation {
+            if !*pages && scan_options.batch_count.is_some() {
+                return Err(Error::Invalid("/pagecount requires /scanpages".into()));
+            }
+            *options = scan_options.clone();
+        }
+    }
     if program.inputs.is_empty()
         && program.has_headless_action()
         && !program.operations.iter().any(|operation| {
-            matches!(
-                operation,
-                Operation::Panorama(_, _)
-                    | Operation::ContactSheet(_)
-                    | Operation::MultiTiff(_, _)
-                    | Operation::MultiPdf(_, _)
-                    | Operation::Capture(_)
-            )
+            matches!(operation, Operation::Scan { .. })
+                || matches!(
+                    operation,
+                    Operation::Panorama(_, _)
+                        | Operation::ContactSheet(_)
+                        | Operation::MultiTiff(_, _)
+                        | Operation::MultiPdf(_, _)
+                        | Operation::Capture(_)
+                        | Operation::SaveList(_)
+                        | Operation::OutList(_)
+                        | Operation::KillMeSoftly
+                        | Operation::Print(..)
+                )
         })
     {
         return Err(Error::Invalid("no input images were supplied".into()));
@@ -616,27 +984,17 @@ fn read_file_list(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn read_slideshow_list(path: &Path) -> Result<Vec<(PathBuf, Option<u64>)>> {
-    let bytes = fs::read(path).map_err(|source| Error::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    let text = decode_text(&bytes)?;
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with(';'))
-        .map(|line| {
-            let (name, time) = match line.split_once("|time=") {
-                Some((name, time)) => {
-                    let time = time
-                        .parse::<u64>()
-                        .map_err(|_| Error::Invalid(format!("invalid slideshow time: {time}")))?;
-                    (name, Some(time))
-                }
-                None => (line, None),
-            };
-            Ok((PathBuf::from(name.trim()), time))
+    Ok(fv_slideshow::read_list(path)?
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.path,
+                entry
+                    .milliseconds
+                    .or_else(|| entry.seconds.map(|seconds| seconds * 1000)),
+            )
         })
-        .collect()
+        .collect())
 }
 
 fn slideshow_inputs(value: &str) -> Result<(Vec<PathBuf>, Vec<Option<u64>>)> {
@@ -675,38 +1033,6 @@ fn slideshow_inputs(value: &str) -> Result<(Vec<PathBuf>, Vec<Option<u64>>)> {
     Ok((paths, times))
 }
 
-fn decode_text(bytes: &[u8]) -> Result<String> {
-    if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        if bytes.len() % 2 != 0 {
-            return Err(Error::Invalid("odd-length UTF-16LE file list".into()));
-        }
-        Ok(String::from_utf16_lossy(
-            &bytes
-                .chunks_exact(2)
-                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                .collect::<Vec<_>>(),
-        ))
-    } else if let Some(bytes) = bytes.strip_prefix(&[0xfe, 0xff]) {
-        if bytes.len() % 2 != 0 {
-            return Err(Error::Invalid("odd-length UTF-16BE file list".into()));
-        }
-        Ok(String::from_utf16_lossy(
-            &bytes
-                .chunks_exact(2)
-                .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-                .collect::<Vec<_>>(),
-        ))
-    } else {
-        String::from_utf8(
-            bytes
-                .strip_prefix(&[0xef, 0xbb, 0xbf])
-                .unwrap_or(bytes)
-                .to_owned(),
-        )
-        .map_err(|_| Error::Invalid("file list must be UTF-8 or UTF-16".into()))
-    }
-}
-
 fn expand_input(path: &Path) -> Result<Vec<PathBuf>> {
     let text = path.to_string_lossy();
     if !text.contains(['*', '?']) {
@@ -732,6 +1058,170 @@ fn execute(program: &Program) -> Result<()> {
     let mut converted = false;
     for (index, operation) in program.operations.iter().enumerate() {
         match operation {
+            Operation::OutList(output) => {
+                let entries: Vec<_> = program
+                    .inputs
+                    .iter()
+                    .map(|path| fv_slideshow::SlideshowEntry {
+                        path: path.clone(),
+                        seconds: None,
+                        milliseconds: None,
+                    })
+                    .collect();
+                fv_slideshow::write_list(output, &entries)?;
+            }
+            Operation::KillMeSoftly => {}
+            Operation::Print(printer, print_options) => {
+                if program.inputs.is_empty() {
+                    return Err(Error::Invalid(
+                        "/print requires at least one input image".into(),
+                    ));
+                }
+                for input in &program.inputs {
+                    let mut image = fv_host::load_with_options(
+                        input,
+                        &LoadOptions {
+                            page: program.page,
+                            ..LoadOptions::default()
+                        },
+                    )?;
+                    for previous in &program.operations[..index] {
+                        image = transform(image, previous, program)?;
+                    }
+                    let options = fv_print::PrintOptions {
+                        destination: printer.clone(),
+                        ..print_options.clone()
+                    };
+                    let job = fv_print::print_image(&image, &options)?;
+                    println!("Printed {} as job {}", input.display(), job.id);
+                }
+            }
+            Operation::Scan {
+                output,
+                pages,
+                options,
+            } => {
+                let extension = output
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if *pages || matches!(extension.as_str(), "pdf" | "tif" | "tiff") {
+                    let mut pattern = output.clone();
+                    let pattern_text = pattern.to_string_lossy();
+                    if !pattern_text.contains('%') {
+                        let stem = pattern
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("scan");
+                        let ext = pattern
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("pnm");
+                        pattern.set_file_name(format!("{stem}%04d.{ext}"));
+                    }
+                    let temporary_pattern = if matches!(extension.as_str(), "pnm" | "pgm" | "ppm") {
+                        pattern
+                    } else {
+                        std::env::temp_dir().join(format!(
+                            "freeview-scan-{}-{}-%04d.pnm",
+                            std::process::id(),
+                            std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos()
+                        ))
+                    };
+                    let scanned = fv_scan::scan_pages(&temporary_pattern, options)?;
+                    if matches!(extension.as_str(), "pdf" | "tif" | "tiff") {
+                        let images = scanned
+                            .iter()
+                            .map(|p| fv_host::load(p))
+                            .collect::<Result<Vec<_>>>()?;
+                        if extension == "pdf" {
+                            fv_document::write_pdf(output, &images)?;
+                        } else {
+                            fv_document::write_tiff_with_options(output, &images, &program.save)?;
+                        }
+                        for path in scanned {
+                            let _ = fs::remove_file(path);
+                        }
+                    } else if !matches!(extension.as_str(), "pnm" | "pgm" | "ppm") {
+                        for (index, source) in scanned.iter().enumerate() {
+                            let image = fv_host::load(source)?;
+                            let target = if output.to_string_lossy().contains('%') {
+                                scan_output_path(output, index)
+                            } else {
+                                let stem = output
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("scan");
+                                output.with_file_name(format!("{stem}{:04}.{extension}", index + 1))
+                            };
+                            fv_host::save_with_options(&target, &image, &program.save)?;
+                            let _ = fs::remove_file(source);
+                        }
+                    } else if let Some(first) = scanned.first() {
+                        println!(
+                            "Scanned {} page(s), first: {}",
+                            scanned.len(),
+                            first.display()
+                        );
+                    }
+                } else if matches!(extension.as_str(), "pnm" | "pgm" | "ppm") {
+                    fv_scan::scan(output, options)?;
+                } else {
+                    let temporary = std::env::temp_dir().join(format!(
+                        "freeview-scan-{}-{}.pnm",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    ));
+                    fv_scan::scan(&temporary, options)?;
+                    let result = (|| {
+                        let image = fv_host::load(&temporary)?;
+                        fv_host::save_with_options(output, &image, &program.save)
+                    })();
+                    let _ = fs::remove_file(temporary);
+                    result?;
+                }
+                println!("Scan completed: {}", output.display());
+                return Ok(());
+            }
+            Operation::SaveList(destination) => {
+                let entries: Vec<_> = program
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, path)| fv_slideshow::SlideshowEntry {
+                        path: path.clone(),
+                        seconds: if program.gui_options.slide_times_are_milliseconds {
+                            None
+                        } else {
+                            program
+                                .gui_options
+                                .slide_times
+                                .get(index)
+                                .copied()
+                                .flatten()
+                        },
+                        milliseconds: if program.gui_options.slide_times_are_milliseconds {
+                            program
+                                .gui_options
+                                .slide_times
+                                .get(index)
+                                .copied()
+                                .flatten()
+                        } else {
+                            None
+                        },
+                    })
+                    .collect();
+                fv_slideshow::write_list(destination, &entries)?;
+                return Ok(());
+            }
             Operation::Convert(destination) => {
                 convert_all(program, &load, destination)?;
                 converted = true;
@@ -741,7 +1231,7 @@ fn execute(program: &Program) -> Result<()> {
                 write_info(program, &load, destination, *mode)?;
             }
             Operation::Panorama(horizontal, paths) => {
-                let images = load_images(paths)?;
+                let images = load_images(paths, program)?;
                 let merged = fv_core::panorama(&images, *horizontal)?;
                 let destination = later_convert(&program.operations, index)?;
                 save_created_image(program, &merged, destination)?;
@@ -749,7 +1239,7 @@ fn execute(program: &Program) -> Result<()> {
                 break;
             }
             Operation::ContactSheet(paths) => {
-                let images = load_images(paths)?;
+                let images = load_images(paths, program)?;
                 let sheet = fv_document::contact_sheet(&images, 4, 160, 160, [0, 0, 0, 0])?;
                 let destination = later_convert(&program.operations, index)?;
                 save_created_image(program, &sheet, destination)?;
@@ -784,12 +1274,12 @@ fn execute(program: &Program) -> Result<()> {
                 return Ok(());
             }
             Operation::MultiTiff(destination, paths) => {
-                let images = load_images(paths)?;
-                fv_document::write_tiff(destination, &images)?;
+                let images = load_images(paths, program)?;
+                fv_document::write_tiff_with_options(destination, &images, &program.save)?;
                 return Ok(());
             }
             Operation::MultiPdf(destination, paths) => {
-                let images = load_images(paths)?;
+                let images = load_images(paths, program)?;
                 fv_document::write_pdf(destination, &images)?;
                 return Ok(());
             }
@@ -817,19 +1307,61 @@ fn later_convert(operations: &[Operation], index: usize) -> Result<&Path> {
         .ok_or_else(|| Error::Unsupported("this document action requires /convert".into()))
 }
 
-fn load_images(paths: &[PathBuf]) -> Result<Vec<Image>> {
+fn load_images(paths: &[PathBuf], program: &Program) -> Result<Vec<Image>> {
     if paths.is_empty() {
         return Err(Error::Invalid("no input images were supplied".into()));
     }
-    paths.iter().map(|path| fv_host::load(path)).collect()
+    paths
+        .iter()
+        .map(|path| {
+            fv_host::load_with_options(
+                path,
+                &LoadOptions {
+                    page: program.page,
+                    ..LoadOptions::default()
+                },
+            )
+        })
+        .collect()
 }
 
 fn save_created_image(program: &Program, image: &Image, destination: &Path) -> Result<()> {
+    if thumbnail_requested(program) {
+        validate_thumbnail_output(destination)?;
+    }
     let mut save = program.save.clone();
     if save.dpi.is_none() {
         save.dpi = image.dpi();
     }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|source| Error::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
     fv_host::save_with_options(destination, image, &save)
+}
+
+fn thumbnail_requested(program: &Program) -> bool {
+    program
+        .operations
+        .iter()
+        .take_while(|operation| !matches!(operation, Operation::Convert(_)))
+        .any(|operation| matches!(operation, Operation::Thumbnail(_)))
+}
+
+fn validate_thumbnail_output(destination: &Path) -> Result<()> {
+    if destination
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+    {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "thumbnail output must have a .png extension".into(),
+        ))
+    }
 }
 
 fn append_inputs(program: &Program, load: &LoadOptions, destination: &Path) -> Result<()> {
@@ -885,9 +1417,89 @@ fn extract_pages(
             }
             let output = unique_path(folder.join(format!("{stem}_{:03}.{extension}", page + 1)));
             save_created_image(program, &image, &output)?;
+            preserve_source_metadata(program, input, &output)?;
         }
     }
     Ok(())
+}
+
+fn gui_transform(
+    operation: &Operation,
+    program: &Program,
+) -> Option<Result<fv_gui::InitialTransform>> {
+    use fv_gui::InitialTransform as Transform;
+    'transform: {
+        let operation = match operation {
+            Operation::Crop(x, y, width, height, corner) => {
+                Transform::Crop(*x, *y, *width, *height, *corner)
+            }
+            Operation::Resize(spec) => {
+                let dimension = |value: Dimension| match value {
+                    Dimension::Pixels(value) => fv_gui::Dimension::Pixels(value),
+                    Dimension::Percent(value) => fv_gui::Dimension::Percent(value),
+                };
+                if spec.long_side {
+                    let Dimension::Pixels(width) = spec.width else {
+                        break 'transform Some(Err(Error::Invalid(
+                            "resize_long requires pixels".into(),
+                        )));
+                    };
+                    Transform::ResizeLong(width, program.aspect_ratio, program.filter())
+                } else if spec.short_side {
+                    let Dimension::Pixels(width) = spec.width else {
+                        break 'transform Some(Err(Error::Invalid(
+                            "resize_short requires pixels".into(),
+                        )));
+                    };
+                    Transform::ResizeShort(width, program.aspect_ratio, program.filter())
+                } else {
+                    Transform::Resize(
+                        dimension(spec.width),
+                        dimension(spec.height),
+                        program.aspect_ratio,
+                        program.filter(),
+                    )
+                }
+            }
+            Operation::Rotate(clockwise) => Transform::Rotate(*clockwise),
+            Operation::HorizontalFlip => Transform::HorizontalFlip,
+            Operation::VerticalFlip => Transform::VerticalFlip,
+            Operation::Invert => Transform::Invert,
+            Operation::Grayscale => Transform::Grayscale,
+            Operation::Brightness(value) => Transform::Brightness(*value),
+            Operation::Contrast(value) => Transform::Contrast(*value),
+            Operation::Gamma(value) => Transform::Gamma(*value),
+            Operation::Sharpen(amount) => Transform::Sharpen(*amount),
+            Operation::Effect(1, radius, _) => match u32::try_from(*radius) {
+                Ok(radius) => Transform::Blur(radius),
+                Err(_) => {
+                    break 'transform Some(Err(Error::Invalid(
+                        "blur radius must be positive".into(),
+                    )));
+                }
+            },
+            Operation::Effect(2, sigma, _) => Transform::GaussianBlur(*sigma as f64),
+            Operation::Effect(8, radius, _) => match u32::try_from(*radius) {
+                Ok(radius) => Transform::Median(radius),
+                Err(_) => {
+                    break 'transform Some(Err(Error::Invalid(
+                        "median radius must be positive".into(),
+                    )));
+                }
+            },
+            Operation::Effect(number, _, _) => {
+                break 'transform Some(Err(Error::Unsupported(format!("effect number {number}"))));
+            }
+            Operation::SwapBlackWhite => Transform::SwapBlackWhite,
+            Operation::ReplaceColor(old, new, tolerance, transparency) => {
+                Transform::ReplaceColor(*old, *new, *tolerance, *transparency)
+            }
+            Operation::RgbFactor(red, green, blue) => Transform::RgbFactor(*red, *green, *blue),
+            Operation::SetDpi(x, y) => Transform::SetDpi(*x, *y),
+            _ => break 'transform None,
+        };
+        Some(Ok(operation))
+    }
 }
 
 fn transform(image: Image, operation: &Operation, program: &Program) -> Result<Image> {
@@ -906,6 +1518,7 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
                 image.resize(width, height, program.aspect_ratio, program.filter())
             }
         }
+        Operation::Thumbnail(size) => image.resize_long(*size, true, ResizeFilter::Lanczos3),
         Operation::Rotate(clockwise) => Ok(image.rotate90(*clockwise)),
         Operation::HorizontalFlip => Ok(image.flipped_horizontal()),
         Operation::VerticalFlip => Ok(image.flipped_vertical()),
@@ -950,6 +1563,9 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
         Operation::ReplaceColor(old, new, tolerance, transparency) => {
             Ok(image.replace_color(*old, *new, *tolerance, *transparency))
         }
+        Operation::RgbFactor(red, green, blue) => {
+            fv_effects::rgb_factor(&image, *red, *green, *blue)
+        }
         Operation::SetDpi(x, y) => {
             let mut image = image;
             image.set_dpi(Some((*x, *y)));
@@ -964,7 +1580,12 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
         | Operation::Extract(_, _)
         | Operation::Append(_)
         | Operation::JpegRotate(_)
-        | Operation::Capture(_) => Ok(image),
+        | Operation::Capture(_)
+        | Operation::SaveList(_)
+        | Operation::OutList(_)
+        | Operation::KillMeSoftly
+        | Operation::Print(..)
+        | Operation::Scan { .. } => Ok(image),
     }
 }
 
@@ -1036,6 +1657,9 @@ fn resize_dimensions(image: &Image, spec: Resize, keep_aspect: bool) -> Result<(
 }
 
 fn convert_all(program: &Program, load: &LoadOptions, destination: &Path) -> Result<()> {
+    if thumbnail_requested(program) {
+        validate_thumbnail_output(destination)?;
+    }
     if program.inputs.len() > 1 && !has_output_pattern(destination) {
         return Err(Error::Invalid(
             "multiple inputs require a filename pattern in /convert".into(),
@@ -1043,9 +1667,29 @@ fn convert_all(program: &Program, load: &LoadOptions, destination: &Path) -> Res
     }
     for (index, input) in program.inputs.iter().enumerate() {
         let mut image = fv_host::load_with_options(input, load)?;
+        if program.save.auto_orient {
+            image = fv_metadata::auto_orient(input, image);
+        }
         for operation in &program.operations {
-            if matches!(operation, Operation::Convert(_)) {
-                break;
+            if matches!(
+                operation,
+                Operation::Convert(_)
+                    | Operation::Info(_, _)
+                    | Operation::Panorama(_, _)
+                    | Operation::ContactSheet(_)
+                    | Operation::MultiTiff(_, _)
+                    | Operation::MultiPdf(_, _)
+                    | Operation::Extract(_, _)
+                    | Operation::Append(_)
+                    | Operation::JpegRotate(_)
+                    | Operation::Capture(_)
+                    | Operation::SaveList(_)
+                    | Operation::OutList(_)
+                    | Operation::KillMeSoftly
+                    | Operation::Print(..)
+                    | Operation::Scan { .. }
+            ) {
+                continue;
             }
             image = transform(image, operation, program)?;
         }
@@ -1055,13 +1699,26 @@ fn convert_all(program: &Program, load: &LoadOptions, destination: &Path) -> Res
         } else {
             output
         };
-        let mut save = program.save.clone();
-        if save.dpi.is_none() {
-            save.dpi = image.dpi();
-        }
-        fv_host::save_with_options(&output, &image, &save)?;
+        save_created_image(program, &image, &output)?;
+        preserve_source_metadata(program, input, &output)?;
     }
     Ok(())
+}
+
+fn preserve_source_metadata(program: &Program, input: &Path, output: &Path) -> Result<()> {
+    if !program.save.preserve_metadata {
+        return Ok(());
+    }
+    let snapshot = fs::read(input).map_err(|source| Error::Io {
+        path: input.to_owned(),
+        source,
+    })?;
+    fv_metadata::transfer::transfer_from_snapshot_with_orientation(
+        &snapshot,
+        output,
+        program.save.strip_icc_profile,
+        program.save.auto_orient,
+    )
 }
 
 fn write_info(
@@ -1267,6 +1924,67 @@ mod tests {
     }
 
     #[test]
+    fn rgb_factor_transform_is_preserved_in_order() {
+        let program = parse(args(&["/rgbfactor=(2,0.5,1)", "/gray"])).unwrap();
+        assert!(matches!(
+            program.operations[0],
+            Operation::RgbFactor(red, green, blue)
+                if red == 2.0 && green == 0.5 && blue == 1.0
+        ));
+        assert!(matches!(program.operations[1], Operation::Grayscale));
+        let image = Image::solid(1, 1, [10, 20, 30, 77]).unwrap();
+        let output = transform(
+            image,
+            &Operation::RgbFactor(2.0, 0.5, 2.0),
+            &Program::default(),
+        )
+        .unwrap();
+        assert_eq!(output.as_rgba(), [20, 10, 60, 77]);
+    }
+
+    #[test]
+    fn dpi_shorthand_sets_both_image_dimensions() {
+        let program = parse(args(&["/dpi=600"])).unwrap();
+        assert_eq!(program.operations, vec![Operation::SetDpi(600, 600)]);
+        assert!(program.gui);
+    }
+
+    #[test]
+    fn scan_options_apply_regardless_of_order_and_placeholders_format() {
+        let program = parse(args(&[
+            "/scanpages=first.png",
+            "/device=test:0",
+            "/scandpi=600",
+            "/scanmode=gray",
+            "/scansource=duplex",
+            "/pagecount=3",
+            "/cmdexit",
+        ]))
+        .unwrap();
+        let Some(Operation::Scan {
+            options,
+            pages: true,
+            ..
+        }) = program.operations.first()
+        else {
+            panic!("scan missing")
+        };
+        assert_eq!(options.device, "test:0");
+        assert_eq!(options.resolution, 600);
+        assert_eq!(options.mode, fv_scan::ScanMode::Gray);
+        assert!(options.duplex);
+        assert_eq!(options.batch_count, Some(3));
+        assert_eq!(
+            scan_output_path(Path::new("page%03d.png"), 11),
+            PathBuf::from("page012.png")
+        );
+        assert_eq!(
+            scan_output_path(Path::new("page%d.png"), 2),
+            PathBuf::from("page3.png")
+        );
+    }
+
+    #[test]
     fn uppercase_options_are_rejected() {
         assert!(parse(args(&["image.png", "/CONVERT=out.png"])).is_err());
     }
@@ -1289,10 +2007,33 @@ mod tests {
         assert_eq!(
             files,
             [
-                PathBuf::from("first image.png"),
-                PathBuf::from("second.png")
+                std::env::temp_dir().join("first image.png"),
+                std::env::temp_dir().join("second.png")
             ]
         );
+    }
+
+    #[test]
+    fn savelist_writes_inputs_and_per_image_delays() {
+        let path =
+            std::env::temp_dir().join(format!("freeview-savelist-{}.txt", std::process::id()));
+        let first = PathBuf::from("first.png");
+        let second = PathBuf::from("second.png");
+        let program = Program {
+            inputs: vec![first.clone(), second.clone()],
+            operations: vec![Operation::SaveList(path.clone())],
+            gui_options: fv_gui::GuiOptions {
+                slide_times: vec![Some(7), None],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        execute(&program).unwrap();
+        let entries = fv_slideshow::read_list(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].seconds, Some(7));
+        assert_eq!(entries[1].seconds, None);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -1352,6 +2093,33 @@ mod tests {
         let converted = fv_host::load(&output).unwrap();
         assert_eq!(converted.dimensions(), (1, 2));
         assert_eq!(converted.as_rgba(), &[20, 30, 40, 255, 10, 10, 10, 200]);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn conversion_applies_transforms_after_convert_option() {
+        let directory =
+            std::env::temp_dir().join(format!("iv-cli-after-convert-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir(&directory).unwrap();
+        let input = directory.join("input.png");
+        let output = directory.join("nested").join("output.png");
+        fv_core::save(
+            &input,
+            &Image::new(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap(),
+        )
+        .unwrap();
+        run(vec![
+            input.into_os_string(),
+            OsString::from(format!("/convert={}", output.display())),
+            OsString::from("/rotate_r"),
+            OsString::from("/gray"),
+        ])
+        .unwrap();
+        let converted = fv_host::load(&output).unwrap();
+        assert_eq!(converted.dimensions(), (1, 2));
+        assert_eq!(converted.as_rgba()[0], converted.as_rgba()[1]);
+        assert_eq!(converted.as_rgba()[1], converted.as_rgba()[2]);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1427,6 +2195,19 @@ mod tests {
         ))])
         .unwrap();
         assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-1.4"));
+        assert_eq!(fv_document::page_count(&pdf).unwrap(), 2);
+        let pdf_pages = directory.join("pdf-pages");
+        run(vec![
+            pdf.clone().into_os_string(),
+            OsString::from(format!("/extract=({},png)", pdf_pages.display())),
+        ])
+        .unwrap();
+        assert_eq!(
+            fv_host::load(&pdf_pages.join("pages_002.png"))
+                .unwrap()
+                .dimensions(),
+            (1, 2)
+        );
         run(vec![
             second.clone().into_os_string(),
             OsString::from(format!("/append={}", pdf.display())),
@@ -1448,6 +2229,35 @@ mod tests {
     }
 
     #[test]
+    fn cli_print_options_require_input_and_preserve_sizing() {
+        assert!(run(vec![OsString::from("/print"), OsString::from("/cmdexit")]).is_err());
+        let program = parse(vec![
+            OsString::from("/print"),
+            OsString::from("/printscale=75"),
+            OsString::from("/printalign=topleft"),
+            OsString::from("/printoffset=10,20"),
+            OsString::from("/printlayout=2"),
+        ])
+        .unwrap();
+        let Some(Operation::Print(None, options)) = program
+            .operations
+            .iter()
+            .find(|operation| matches!(operation, Operation::Print(..)))
+        else {
+            panic!("missing print operation");
+        };
+        assert_eq!(options.sizing, fv_print::PrintSizing::ScalePercent(75.0));
+        assert_eq!(
+            options.horizontal_alignment,
+            fv_print::PrintAlignment::Start
+        );
+        assert_eq!(options.vertical_alignment, fv_print::PrintAlignment::Start);
+        assert_eq!(options.offset_x, 10);
+        assert_eq!(options.offset_y, 20);
+        assert_eq!(options.pages_per_sheet, 2);
+    }
+
+    #[test]
     fn slideshow_and_gui_options_are_preserved() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1463,20 +2273,98 @@ mod tests {
             OsString::from("/fs_exit"),
             OsString::from("/thumbs"),
             OsString::from("/closeslideshow"),
+            OsString::from("/transition=wipe"),
+            OsString::from("/transitionduration=250"),
             OsString::from("/title=Presentation"),
             OsString::from("/pos=(12,34)"),
             OsString::from("/filepattern=*.jpg;*.png"),
         ])
         .unwrap();
         assert_eq!(program.inputs.len(), 2);
-        assert_eq!(program.gui_options.slide_times, vec![Some(25), Some(50)]);
+        assert_eq!(
+            program.gui_options.slide_times,
+            vec![Some(25_000), Some(50_000)]
+        );
+        assert!(program.gui_options.slide_times_are_milliseconds);
         assert!(program.gui_options.slideshow);
         assert!(program.gui_options.slideshow_close);
+        assert_eq!(
+            program.gui_options.transition,
+            Some(fv_settings::SlideshowTransition::Wipe)
+        );
+        assert_eq!(program.gui_options.transition_duration_ms, Some(250));
         assert!(program.gui_options.fullscreen_exit);
         assert!(program.gui_options.thumbnails);
         assert_eq!(program.gui_options.title.as_deref(), Some("Presentation"));
         assert_eq!(program.gui_options.position, Some((12, 34)));
         assert!(parse(vec![OsString::from("/filepattern=[")]).is_err());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bare_capture_opens_gui_but_capture_conversion_stays_headless() {
+        let display = parse(vec![OsString::from("/capture=0")]).unwrap();
+        assert_eq!(
+            display.gui_options.capture_mode,
+            Some(fv_capture::CaptureMode::FullScreen)
+        );
+        assert!(!display.has_headless_action());
+        let converted = parse(vec![
+            OsString::from("/capture=0"),
+            OsString::from("/convert=/tmp/capture.png"),
+        ])
+        .unwrap();
+        assert!(converted.has_headless_action());
+    }
+
+    #[test]
+    fn custom_capture_is_gui_only_and_rejects_headless_exit() {
+        let program = parse(vec![OsString::from("/capture=4")]).unwrap();
+        assert!(program.gui_options.capture_custom_region);
+        assert!(!program.has_headless_action());
+        assert!(
+            run(vec![
+                OsString::from("/capture=4"),
+                OsString::from("/cmdexit")
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn cli_conversion_preserves_jpeg_exif() {
+        let directory = std::env::temp_dir().join(format!(
+            "freeview-cli-metadata-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let input = directory.join("input.jpg");
+        let output = directory.join("output.jpg");
+        fv_host::save(&input, &Image::solid(1, 1, [1, 2, 3, 255]).unwrap()).unwrap();
+        fv_metadata::thumbnail::edit(
+            &input,
+            &fv_metadata::thumbnail::ExifEdit {
+                artist: Some("CLI Artist".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        run(vec![
+            input.into_os_string(),
+            OsString::from(format!("/convert={}", output.display())),
+        ])
+        .unwrap();
+        assert!(
+            fv_metadata::read(&output)
+                .unwrap()
+                .fields
+                .iter()
+                .any(|field| field.name == "Artist" && field.value.contains("CLI Artist"))
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 

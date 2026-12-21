@@ -104,7 +104,9 @@ pub unsafe extern "C" fn CalcProxyRectCore(
     dest.bottom = (source.bottom + scale - 1) / scale;
 
     if !scale_out.is_null() {
-        unsafe { *scale_out = (scale as i32) << 16; }
+        unsafe {
+            *scale_out = (scale as i32) << 16;
+        }
     }
     scale
 }
@@ -146,7 +148,10 @@ mod tests {
         unsafe { NumToString(-12345, buf.as_mut_ptr()) };
         assert_eq!(&buf[..7], &[6, b'-', b'1', b'2', b'3', b'4', b'5']);
         unsafe { NumToString(987654321, buf.as_mut_ptr()) };
-        assert_eq!(&buf[..10], &[9, b'9', b'8', b'7', b'6', b'5', b'4', b'3', b'2', b'1']);
+        assert_eq!(
+            &buf[..10],
+            &[9, b'9', b'8', b'7', b'6', b'5', b'4', b'3', b'2', b'1']
+        );
     }
 
     #[test]
@@ -168,8 +173,18 @@ mod tests {
         // Original: (right-1+scale)/scale = (199+s)/s <= max
         // For max_w=50, right=200: (199+s)/s <= 50
         // s=4: (199+4)/4 = 50 <= 50 ✓
-        let src = MacRect { top: 0, left: 0, bottom: 100, right: 200 };
-        let mut dest = MacRect { top: 0, left: 0, bottom: 0, right: 0 };
+        let src = MacRect {
+            top: 0,
+            left: 0,
+            bottom: 100,
+            right: 200,
+        };
+        let mut dest = MacRect {
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 0,
+        };
         let mut scale = 0i32;
         let s = unsafe { CalcProxyRectCore(50, 50, &src, &mut dest, &mut scale) };
         assert_eq!(s, 4);
@@ -180,8 +195,18 @@ mod tests {
 
     #[test]
     fn calc_proxy_rect_dialog_units() {
-        let src = MacRect { top: 0, left: 0, bottom: 100, right: 200 };
-        let mut dest = MacRect { top: 0, left: 0, bottom: 0, right: 0 };
+        let src = MacRect {
+            top: 0,
+            left: 0,
+            bottom: 100,
+            right: 200,
+        };
+        let mut dest = MacRect {
+            top: 0,
+            left: 0,
+            bottom: 0,
+            right: 0,
+        };
         // With standard 8x16 system font: dialog 100x100 units → 200x200 pixels
         // scale to fit 200/200=1, 200/100=2 -> max scale limited by width = 2
         // But (right-1+scale)/scale = (199+2)/2 = 100 <= 200 ✓
