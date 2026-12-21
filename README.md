@@ -63,8 +63,8 @@ Animation timing for formats other than GIF, APNG, and simple embedded-PNG MNG s
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
-- `cargo test --workspace --no-fail-fast`: 247 tests across 87 suites
-- `cargo test --workspace --release`: 247 tests across 87 suites
+- `cargo test --workspace --no-fail-fast`: 423 tests across 94+ suites
+- `cargo test --workspace --release`: 423 tests across 94+ suites
 - `cargo test -p freeview --test gui_smoke`: launches the viewer on a virtual display and waits for its window (uses `xvfb-run` plus `xdotool`; skips when neither a virtual nor an explicit `FREEVIEW_GUI_SMOKE_DISPLAY` is available)
 - Actual GUI slideshow timing/close, Sepia, brightness apply/reset/cancel, Adobe RGB conversion matching LittleCMS, brush/line/rectangle painting and styled text placement, and a 0.5-second 16×16 video export
 - Real LibRaw DNG decode (64×64) and host routing without generic TIFF decoding
