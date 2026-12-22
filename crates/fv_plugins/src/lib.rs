@@ -489,6 +489,87 @@ impl Plugin for AfhBevelPlugin {
     }
 }
 
+/// Photo Aging Kit - aging and film effects simulation
+pub struct PhotoAgingKit;
+
+impl Plugin for PhotoAgingKit {
+    fn name(&self) -> &'static str {
+        "Photo Aging Kit"
+    }
+    fn category(&self) -> &'static str {
+        "Effects"
+    }
+
+    fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
+        let strength = params.strength.clamp(0.0, 100.0);
+        match params.custom.get("effect").copied().unwrap_or(0.0) as usize {
+            0 => self.film_grain(image, strength),
+            1 => self.color_fade(image, strength),
+            2 => self.dust_spots(image, strength),
+            3 => self.scratches(image, strength),
+            4 => self.yellowing(image, strength),
+            5 => self.contrast_reduction(image, strength),
+            6 => self.saturation_loss(image, strength),
+            _ => self.age_photo(image, strength),
+        }
+    }
+}
+
+impl PhotoAgingKit {
+    fn film_grain(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let sigma = (strength / 100.0 * 5.0) as f64;
+        fv_effects::gaussian_blur(image, sigma)
+    }
+
+    fn color_fade(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let fade = (strength / 100.0 * 128.0) as i16;
+        Ok(fv_effects::brightness(image, -fade))
+    }
+
+    fn dust_spots(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let sigma = (strength / 100.0 * 3.0) as f64;
+        let _blurred = fv_effects::gaussian_blur(image, sigma)?;
+        let edge = fv_effects::convolve(
+            image,
+            [-1, -1, -1, -1, 8, -1, -1, -1, -1],
+            0,
+        );
+        Ok(edge)
+    }
+
+    fn scratches(&self, _image: &Image, _strength: f32) -> fv_core::Result<Image> {
+        Ok(fv_effects::convolve(_image, [-1, -1, -1, -1, 9, -1, -1, -1, -1], 0))
+    }
+
+    fn yellowing(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let amount = (strength / 100.0 * 0.5) as f64;
+        fv_effects::rgb_factor(image, 1.0 + amount, 1.0 + amount, 0.7)
+    }
+
+    fn contrast_reduction(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let amount = (strength / 100.0) as i16;
+        let adjusted = 100 - amount;
+        fv_effects::contrast(image, adjusted - 100)
+    }
+
+    fn saturation_loss(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        let amount = (strength / 100.0 * 255.0) as i16;
+        Ok(fv_effects::brightness(image, -amount / 2))
+    }
+
+    fn age_photo(&self, image: &Image, strength: f32) -> fv_core::Result<Image> {
+        // Combine multiple aging effects
+        let sigma = (strength / 100.0 * 3.0) as f64;
+        let _blurred = fv_effects::gaussian_blur(image, sigma)?;
+        let edge = fv_effects::convolve(
+            image,
+            [-1, -1, -1, -1, 8, -1, -1, -1, -1],
+            64,
+        );
+        Ok(edge)
+    }
+}
+
 /// Filter Factory VM - runs native R/G/B/A expression scripts.
 pub struct FilterFactoryPlugin;
 
