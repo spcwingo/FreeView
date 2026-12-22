@@ -43,6 +43,11 @@ enum Operation {
     EdgeDetection,
     Emboss,
     Sepia,
+    Blur { radius: u32 },
+    GaussianBlur { sigma: f64 },
+    Median { radius: u32 },
+    Pixelize { block: u32 },
+    RedEye { strength: u8, sensitivity: u8 },
     Convert(PathBuf),
     Info(PathBuf, InfoMode),
     Panorama(bool, Vec<PathBuf>),
@@ -395,6 +400,29 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                 integer(&values[1], "effect parameter 1")?,
                 integer(&values[2], "effect parameter 2")?,
             ));
+        } else if let Some(value) = option_value(text, "blur=") {
+            let radius = positive_u32(value, "blur radius")?;
+            program.operations.push(Operation::Blur { radius });
+        } else if let Some(value) = option_value(text, "gaussblur=") {
+            let sigma = value
+                .parse::<f64>()
+                .map_err(|_| Error::Invalid("gaussian blur sigma must be numeric".into()))?;
+            if !sigma.is_finite() || sigma <= 0.0 || sigma > 100.0 {
+                return Err(Error::Invalid("gaussian blur sigma must be in 0..100".into()));
+            }
+            program.operations.push(Operation::GaussianBlur { sigma });
+        } else if let Some(value) = option_value(text, "median=") {
+            let radius = positive_u32(value, "median radius")?;
+            program.operations.push(Operation::Median { radius });
+        } else if let Some(value) = option_value(text, "pixelize=") {
+            let block = positive_u32(value, "pixelize block size")?;
+            program.operations.push(Operation::Pixelize { block });
+        } else if let Some(value) = option_value(text, "redeye=") {
+            let values = numbers(value, 2)?;
+            program.operations.push(Operation::RedEye {
+                strength: integer(&values[0], "red-eye strength")?,
+                sensitivity: integer(&values[1], "red-eye sensitivity")?,
+            });
         } else if let Some(value) = option_value(text, "replacecolor=") {
             let values = numbers(value, 8)?;
             let mut channels = [0_u8; 8];
@@ -1640,6 +1668,21 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
         Operation::EdgeDetection => fv_effects::apply(&image, fv_effects::Effect::EdgeDetection),
         Operation::Emboss => fv_effects::apply(&image, fv_effects::Effect::Emboss),
         Operation::Sepia => fv_effects::apply(&image, fv_effects::Effect::Sepia),
+        Operation::Blur { radius } => {
+            fv_effects::apply(&image, fv_effects::Effect::Blur { radius: *radius })
+        }
+        Operation::GaussianBlur { sigma } => {
+            fv_effects::apply(&image, fv_effects::Effect::GaussianBlur { sigma: *sigma })
+        }
+        Operation::Median { radius } => {
+            fv_effects::apply(&image, fv_effects::Effect::Median { radius: *radius })
+        }
+        Operation::Pixelize { block } => {
+            fv_effects::apply(&image, fv_effects::Effect::Pixelize { block: *block })
+        }
+        Operation::RedEye { strength, sensitivity } => {
+            fv_effects::red_eye_correction(&image, *strength, *sensitivity)
+        }
         Operation::Convert(_)
         | Operation::Info(_, _)
         | Operation::Panorama(_, _)
