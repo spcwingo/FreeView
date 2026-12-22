@@ -96,6 +96,67 @@ pub fn levels(image: &Image, settings: Levels) -> Result<Image> {
     Ok(map_channels(image, |_, value| table[value as usize]))
 }
 
+/// Equalises the per-channel luminance histogram by redistributing pixel
+/// intensity values to a uniform cumulative distribution.
+///
+/// Each RGB channel builds a histogram from `0..=255`, computes its
+/// normalised cumulative distribution function (CDF), clamps the lowest CDF
+/// value to zero to avoid amplifying flat regions, and uses the remaining
+/// CDF to map every pixel through a 256-entry lookup table. Alpha is copied
+/// unchanged. The transformation is monotonic per channel, so contrast order
+/// is preserved while the dynamic range is stretched to the full `[0, 255]`.
+pub fn equalize(image: &Image) -> Image {
+    let mut histograms = [[0_u64; 256]; 3];
+    for pixel in image.as_rgba().chunks_exact(4) {
+        for channel in 0..3 {
+            histograms[channel][pixel[channel] as usize] += 1;
+        }
+    }
+    let total = (image.as_rgba().len() / 4) as u64;
+    if total == 0 {
+        return image.clone();
+    }
+    // Check if image is constant (only one bin in histogram per channel)
+    for histogram in &histograms {
+        let non_zero: usize = histogram.iter().filter(|count| **count > 0).count();
+        if non_zero == 1 {
+            // Constant image - return unchanged
+            return image.clone();
+        }
+    }
+    let mut tables = [[0_u8; 256]; 3];
+    for (channel, histogram) in histograms.iter().enumerate() {
+        let mut cumulative = 0_u64;
+        let mut min_cdf = None;
+        let mut max_cdf = None;
+        let mut lookup = [0_u8; 256];
+        for (value, count) in histogram.iter().enumerate() {
+            cumulative += count;
+            let position = (cumulative as f64 * 255.0 / total as f64).round() as i32;
+            lookup[value] = position.clamp(0, 255) as u8;
+            if *count > 0 && min_cdf.is_none() {
+                min_cdf = Some(position);
+            }
+            if *count > 0 {
+                max_cdf = Some(position);
+            }
+        }
+        let (min_cdf, max_cdf) = match (min_cdf, max_cdf) {
+            (Some(a), Some(b)) => (a, b),
+            _ => continue,
+        };
+        let full_range = (max_cdf - min_cdf) as f64;
+        if full_range > 0.0 {
+            for entry in lookup.iter_mut() {
+                let scaled = (f64::from(*entry) - f64::from(min_cdf)) * 255.0 / full_range;
+                *entry = scaled.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        tables[channel] = lookup;
+    }
+    map_channels(image, |channel, value| tables[channel][value as usize])
+}
+
 /// Applies a caller-computed, nondecreasing 256-entry curve to each RGB
 /// channel. The curve is validated before any pixels are processed. Alpha is
 /// copied unchanged.
@@ -173,6 +234,38 @@ mod tests {
             source
         );
         assert_eq!(levels(&source, Levels::default()).unwrap(), source);
+    }
+
+    #[test]
+    fn equalize_stretches_low_range_to_full_range_and_preserves_alpha() {
+        let source = Image::new(
+            4,
+            1,
+            vec![
+                10, 10, 10, 7, 20, 20, 20, 9, 30, 30, 30, 11, 40, 40, 40, 13,
+            ],
+        )
+        .unwrap();
+        let output = equalize(&source);
+        assert_eq!(output.as_rgba()[0], 0);
+        assert_eq!(output.as_rgba()[12], 255);
+        assert_eq!(output.as_rgba()[3], 7);
+        assert_eq!(output.as_rgba()[15], 13);
+        // Monotonicity within a channel.
+        assert!(output.as_rgba()[0] <= output.as_rgba()[4]);
+        assert!(output.as_rgba()[4] <= output.as_rgba()[8]);
+        assert!(output.as_rgba()[8] <= output.as_rgba()[12]);
+    }
+
+    #[test]
+    fn equalize_constant_image_is_unchanged() {
+        let source = Image::new(2, 1, vec![77, 77, 77, 5, 77, 77, 77, 6]).unwrap();
+        let output = equalize(&source);
+        for pixel in output.as_rgba().chunks_exact(4) {
+            assert_eq!(pixel[0], 77);
+            assert_eq!(pixel[1], 77);
+            assert_eq!(pixel[2], 77);
+        }
     }
 
     #[test]

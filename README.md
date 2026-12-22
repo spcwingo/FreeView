@@ -25,7 +25,7 @@ cargo run -p fv_slideshow --bin create -- target/release/freeview slideshow.exe 
 
 ## Implemented and verified
 
-- Native `eframe` GUI: open/save, list navigation, cached thumbnails, fit/original/manual zoom, crop selection, fullscreen, configurable timed slideshow, image transforms, brightness/contrast/gamma dialog, auto contrast, ten effects, channel swaps, IPTC metadata editing, ICC conversion, `.cube` film LUTs with intensity, brush/line/eraser/color-picker/rectangle/ellipse/flood-fill painting and styled text placement, Photoshop 8BF filters with native dialogs, FTP upload/download, SMTP image email, SANE scanning with backend option fallback, CUPS printing with hold/cancel, ISO creation and cdrecord burning with simulation, PNG optimization, OCR, video playback, and video export.
+- Native `eframe` GUI: open/save, list navigation, cached thumbnails, fit/original/manual zoom, crop selection, fullscreen, configurable timed slideshow, image transforms, brightness/contrast/gamma dialog, auto contrast, histogram equalization, color balance, levels, curves, ten effects, channel swaps, IPTC metadata editing, ICC conversion, `.cube` film LUTs with intensity, brush/line/eraser/color-picker/rectangle/ellipse/flood-fill painting and styled text placement, Photoshop 8BF filters with native dialogs, FTP upload/download, SMTP image email, SANE scanning with backend option fallback, CUPS printing with hold/cancel, ISO creation and cdrecord burning with simulation, PNG optimization, OCR, video playback, and video export.
 - Ordered CLI operations: crop, pixel/percentage/side resize, aspect ratio, resampling, rotation, flips, inversion, grayscale, brightness, contrast, gamma, effects, color replacement, black/white swapping, DPI, output patterns, screen capture, and GUI startup options.
 - Pure Rust codecs: QOI, PCX, XBM, XPM, WBMP, JPEG XL, JP2/J2K, XCF, DICOM, MNG, APNG, PDF, DjVu, FLIF, JPEG-LS, JPEG XR, WSQ, and DXF (lines, polylines with bulge arcs, circles, circular/elliptical arcs, filled faces, points, and text). Core `image` codecs cover AVIF, BMP, DDS, EXR, GIF, HDR, ICO, JPEG, PNG, PNM, TGA, TIFF, and WebP; SVG uses `resvg`.
 - Real multipage TIFF/PDF output, indexed TIFF/GIF/APNG/PDF/DjVu/MNG/DICOM navigation, timed GIF/APNG and simple MNG playback with pause/resume, panorama, contact sheets, lossless JPEG rotation, OptiPNG optimization, X11 capture, ICC color transforms, video probing/poster frames/export, and LibRaw camera decoding (DNG verified).
@@ -63,8 +63,8 @@ Animation timing for formats other than GIF, APNG, and simple embedded-PNG MNG s
 - `cargo fmt --all -- --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
-- `cargo test --workspace --no-fail-fast`: 423 tests across 94+ suites
-- `cargo test --workspace --release`: 423 tests across 94+ suites
+- `cargo test --workspace --no-fail-fast`: 425 tests across 94+ suites
+- `cargo test --workspace --release`: 425 tests across 94+ suites
 - `cargo test -p freeview --test gui_smoke`: launches the viewer on a virtual display and waits for its window (uses `xvfb-run` plus `xdotool`; skips when neither a virtual nor an explicit `FREEVIEW_GUI_SMOKE_DISPLAY` is available)
 - Actual GUI slideshow timing/close, Sepia, brightness apply/reset/cancel, Adobe RGB conversion matching LittleCMS, brush/line/rectangle painting and styled text placement, and a 0.5-second 16×16 video export
 - Real LibRaw DNG decode (64×64) and host routing without generic TIFF decoding

@@ -35,6 +35,10 @@ enum Operation {
     ReplaceColor([u8; 3], [u8; 3], u8, u8),
     RgbFactor(f64, f64, f64),
     SetDpi(u32, u32),
+    AutoContrast,
+    Equalize,
+    ColorBalance([f64; 3], [f64; 3], [f64; 3]),
+    Levels(fv_effects::Levels),
     Convert(PathBuf),
     Info(PathBuf, InfoMode),
     Panorama(bool, Vec<PathBuf>),
@@ -163,7 +167,11 @@ const USAGE: &str = concat!(
     "  /scanpages=OUTPUT%04d.png   Scan a feeder batch using SANE\n",
     "  /device=ID, /scandpi=N      Select scanner and resolution\n",
     "  /scanmode=color|gray|lineart, /scansource=flatbed|adf|duplex\n",
-    "  /pagecount=N, /duplex       Batch size and duplex acquisition\n"
+    "  /pagecount=N, /duplex       Batch size and duplex acquisition\n",
+  "  /autocontrast              Apply auto contrast adjustment\n",
+  "  /equalize                  Histogram equalize each channel\n",
+  "  /colorbalance=S,S,S,S,S,S,S,S,S    Adjust shadows/midtones/highlights per channel\n",
+  "  /levels=I,I,G,O,O            Adjust levels (input_black,input_white,gamma,output_black,output_white)\n"
 );
 
 fn scan_output_path(pattern: &Path, index: usize) -> PathBuf {
@@ -424,6 +432,39 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                 positive_u32(&values[0], "horizontal DPI")?,
                 positive_u32(&values[1], "vertical DPI")?,
             ));
+        } else if text == "autocontrast" || text == "/autocontrast" {
+            program.operations.push(Operation::AutoContrast);
+        } else if text == "equalize" || text == "/equalize" {
+            program.operations.push(Operation::Equalize);
+        } else if let Some(value) = option_value(text, "colorbalance=") {
+            let values = numbers(value, 9)?;
+            let mut adjust = [[0.0_f64; 3]; 3];
+            for (tone_index, tone) in adjust.iter_mut().enumerate() {
+                for (channel_index, channel) in tone.iter_mut().enumerate() {
+                    let raw = integer::<i64>(&values[tone_index * 3 + channel_index], "color balance")?;
+                    if !(-100..=100).contains(&raw) {
+                        return Err(Error::Invalid(
+                            "color balance must be between -100 and 100".into(),
+                        ));
+                    }
+                    *channel = raw as f64;
+                }
+            }
+            program
+                .operations
+                .push(Operation::ColorBalance(adjust[0], adjust[1], adjust[2]));
+        } else if let Some(value) = option_value(text, "levels=") {
+            let values = numbers(value, 5)?;
+            let levels = fv_effects::Levels {
+                input_black: integer(&values[0], "input black")?,
+                input_white: integer(&values[1], "input white")?,
+                gamma: values[2]
+                    .parse::<f64>()
+                    .map_err(|_| Error::Invalid("levels gamma must be numeric".into()))?,
+                output_black: integer(&values[3], "output black")?,
+                output_white: integer(&values[4], "output white")?,
+            };
+            program.operations.push(Operation::Levels(levels));
         } else if let Some(value) = option_value(text, "panorama=") {
             let fields = argument_list(value)?;
             if fields.len() < 2 {
@@ -1571,6 +1612,12 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
             image.set_dpi(Some((*x, *y)));
             Ok(image)
         }
+        Operation::AutoContrast => Ok(fv_effects::auto_contrast(&image)),
+        Operation::Equalize => Ok(fv_effects::equalize(&image)),
+        Operation::ColorBalance(shadows, midtones, highlights) => {
+            fv_effects::color_balance(&image, *shadows, *midtones, *highlights)
+        }
+        Operation::Levels(settings) => fv_effects::levels(&image, *settings),
         Operation::Convert(_)
         | Operation::Info(_, _)
         | Operation::Panorama(_, _)

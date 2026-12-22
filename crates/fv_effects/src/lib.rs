@@ -8,7 +8,7 @@ mod transform;
 pub use color::decrease_color_depth;
 pub use geometry::{Point, canvas_size, lens_correction, perspective_correction, rotate};
 pub use spatial::{noise_reduction, smart_blur, unsharp_mask};
-pub use tone::{Levels, color_balance, curves, levels, red_eye_correction};
+pub use tone::{Levels, color_balance, curves, levels, red_eye_correction, equalize};
 pub use transform::{TextWatermark, Transform, WatermarkAnchor, apply_transforms};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
