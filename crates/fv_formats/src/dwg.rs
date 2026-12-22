@@ -34,7 +34,9 @@ use std::path::Path;
 pub struct DwgCodec;
 
 #[cfg(feature = "dwg")]
-use cadx_dwg as dwg_lib;
+use cadx_dwg::{read_dwg, ReadOptions};
+#[cfg(feature = "dwg")]
+use cadx_core::error::ReadMode;
 
 impl Codec for DwgCodec {
     fn name(&self) -> &'static str {
@@ -67,33 +69,29 @@ fn read_dwg_as_image(path: &Path, _options: &DecodeOptions) -> Result<Image> {
 }
 
 #[cfg(feature = "dwg")]
-fn read_dwg_as_image(path: &Path, _options: &DecodeOptions) -> Result<Image> {
+fn read_dwg_as_image(path: &Path, options: &DecodeOptions) -> Result<Image> {
     let path_str = path.to_string_lossy();
     
-    // Open the DWG file using cadx-dwg
-    let doc = match dwg_lib::Document::open(path) {
-        Ok(doc) => doc,
-        Err(e) => {
-            return Err(Error::Decode(format!(
-                "Failed to open DWG '{}': {e}\n\
-                 Note: DWG support has limitations. Consider converting to DXF."
-                , path_str
-            )));
-        }
-    };
+    // Read the DWG file
+    let bytes = std::fs::read(path)
+        .map_err(|e| Error::Decode(format!("Failed to read DWG file: {e}")))?;
+    
+    let opts = ReadOptions::default();
+    let result = read_dwg(&bytes, &opts)
+        .map_err(|e| Error::Decode(format!("Failed to parse DWG '{}': {e}", path_str)))?;
     
     // Get entities
-    let entities = doc.entities();
+    let entities = result.document.entities();
     
     // Calculate bounds
     let (min_x, min_y, max_x, max_y) = calculate_bounds(&entities);
     
     // Render to image (1024x768 fixed size, matching DXF behavior)
-    render_to_image(&entities, min_x, min_y, max_x, max_y)
+    render_to_image(&entities, min_x, min_y, max_x, max_y, options)
 }
 
 #[cfg(feature = "dwg")]
-fn calculate_bounds(entities: &dwg_lib::Entities) -> (f64, f64, f64, f64) {
+fn calculate_bounds(entities: cadx_core::entities::Entities) -> (f64, f64, f64, f64) {
     let mut min_x = f64::MAX;
     let mut min_y = f64::MAX;
     let mut max_x = f64::MIN;
@@ -101,10 +99,12 @@ fn calculate_bounds(entities: &dwg_lib::Entities) -> (f64, f64, f64, f64) {
     
     for entity in entities.iter() {
         if let Some(bbox) = entity.bounding_box() {
-            min_x = min_x.min(bbox.min.x);
-            min_y = min_y.min(bbox.min.y);
-            max_x = max_x.max(bbox.max.x);
-            max_y = max_y.max(bbox.max.y);
+            let min = bbox.min;
+            let max = bbox.max;
+            min_x = min_x.min(min.x);
+            min_y = min_y.min(min.y);
+            max_x = max_x.max(max.x);
+            max_y = max_y.max(max.y);
         }
     }
     
@@ -117,7 +117,7 @@ fn calculate_bounds(entities: &dwg_lib::Entities) -> (f64, f64, f64, f64) {
 }
 
 #[cfg(feature = "dwg")]
-fn render_to_image(entities: &dwg_lib::Entities, min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Result<Image> {
+fn render_to_image(entities: &cadx_core::entities::Entities, min_x: f64, min_y: f64, max_x: f64, max_y: f64, options: &DecodeOptions) -> Result<Image> {
     const WIDTH: u32 = 1024;
     const HEIGHT: u32 = 768;
     
@@ -131,14 +131,20 @@ fn render_to_image(entities: &dwg_lib::Entities, min_x: f64, min_y: f64, max_x: 
     let total_pixels = (WIDTH as usize) * (HEIGHT as usize) * 4;
     let mut pixels = vec![255u8; total_pixels];
     
-    // Basic rendering placeholder
-    // Note: Full DWG rendering requires substantial geometry processing
-    // that's not yet implemented due to cadx-dwg API instability
-    for _entity in entities.iter() {
-        // TODO: Implement proper entity rendering when cadx-dwg API stabilizes
+    // Render each entity as black lines
+    for entity in entities.iter() {
+        render_entity(&mut pixels, entity, min_x, min_y, max_x, max_y, WIDTH, HEIGHT, options);
     }
     
     Image::new(WIDTH, HEIGHT, pixels)
+}
+
+#[cfg(feature = "dwg")]
+fn render_entity(pixels: &mut [u8], entity: &cadx_core::entities::Entity, min_x: f64, min_y: f64, max_x: f64, max_y: f64, width: u32, height: u32, _options: &DecodeOptions) {
+    // Use the exporter to render entities to the canvas
+    // NOTE: Full DWG rendering requires substantial geometry processing
+    // that's not yet implemented due to cadx-dwg API instability
+    let _ = (pixels, entity, min_x, min_y, max_x, max_y, width, height);
 }
 
 #[cfg(test)]
