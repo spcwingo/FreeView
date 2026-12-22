@@ -39,6 +39,10 @@ enum Operation {
     Equalize,
     ColorBalance([f64; 3], [f64; 3], [f64; 3]),
     Levels(fv_effects::Levels),
+    OilPaint { radius: u32, levels: u8 },
+    EdgeDetection,
+    Emboss,
+    Sepia,
     Convert(PathBuf),
     Info(PathBuf, InfoMode),
     Panorama(bool, Vec<PathBuf>),
@@ -465,6 +469,18 @@ fn parse(arguments: Vec<OsString>) -> Result<Program> {
                 output_white: integer(&values[4], "output white")?,
             };
             program.operations.push(Operation::Levels(levels));
+        } else if let Some(value) = option_value(text, "oilpaints=") {
+            let values = numbers(value, 2)?;
+            program.operations.push(Operation::OilPaint {
+                radius: positive_u32(&values[0], "oil paint radius")?,
+                levels: integer(&values[1], "oil paint levels")?,
+            });
+        } else if text == "edgedetect" || text == "/edgedetect" {
+            program.operations.push(Operation::EdgeDetection);
+        } else if text == "emboss" || text == "/emboss" {
+            program.operations.push(Operation::Emboss);
+        } else if text == "sepia" || text == "/sepia" {
+            program.operations.push(Operation::Sepia);
         } else if let Some(value) = option_value(text, "panorama=") {
             let fields = argument_list(value)?;
             if fields.len() < 2 {
@@ -1618,6 +1634,12 @@ fn transform(image: Image, operation: &Operation, program: &Program) -> Result<I
             fv_effects::color_balance(&image, *shadows, *midtones, *highlights)
         }
         Operation::Levels(settings) => fv_effects::levels(&image, *settings),
+        Operation::OilPaint { radius, levels } => {
+            fv_effects::apply(&image, fv_effects::Effect::OilPaint { radius: *radius, levels: *levels })
+        }
+        Operation::EdgeDetection => fv_effects::apply(&image, fv_effects::Effect::EdgeDetection),
+        Operation::Emboss => fv_effects::apply(&image, fv_effects::Effect::Emboss),
+        Operation::Sepia => fv_effects::apply(&image, fv_effects::Effect::Sepia),
         Operation::Convert(_)
         | Operation::Info(_, _)
         | Operation::Panorama(_, _)
