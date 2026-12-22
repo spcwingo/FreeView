@@ -2,6 +2,7 @@
 //!
 //! Interprets FFX filter expressions for pixel manipulation.
 
+use std::f64::consts::PI;
 
 /// FFX Virtual Machine for evaluating filter expressions
 pub struct FfxVm {
@@ -50,6 +51,7 @@ impl FfxVm {
     }
     
     /// Set the random seed for deterministic effects
+    #[allow(dead_code)]
     pub fn set_seed(&mut self, seed: u64) {
         self.seed = seed;
         self.rand_state = seed;
@@ -129,10 +131,12 @@ impl FfxVm {
     fn eval_expr(&mut self, expr: &str) -> crate::Result<f64> {
         let expr = expr.trim();
         
-        // Simple expression evaluation
-        // Handle variables: r, g, b, a, x, y, i, p, etc.
-        // Handle functions: ctl(n), val(c, min, max), scl(val, min, max), etc.
+        // Handle functions first
+        if let Some(result) = self.try_functions(expr) {
+            return result;
+        }
         
+        // Simple expression evaluation
         match expr {
             "r" => Ok(self.current_pixel.0 as f64),
             "g" => Ok(self.current_pixel.1 as f64),
@@ -150,49 +154,6 @@ impl FfxVm {
             }
             "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
                 Ok(expr.parse().unwrap_or(0.0))
-            }
-            
-            // Handle ctl(n) - control value
-            expr if expr.starts_with("ctl(") && expr.ends_with(')') => {
-                let inner = &expr[4..expr.len()-1];
-                let n: usize = inner.trim().parse().unwrap_or(0);
-                if n < 8 { Ok(self.controls[n] as f64) } else { Ok(0.0) }
-            }
-            
-            // Handle val(c, min, max) - value clamped to range
-            expr if expr.starts_with("val(") && expr.ends_with(')') => {
-                let inner = &expr[4..expr.len()-1];
-                let parts: Vec<&str> = inner.split(',').collect();
-                if parts.len() == 3 {
-                    let c: usize = parts[0].trim().parse().unwrap_or(0);
-                    let min: f64 = parts[1].trim().parse().unwrap_or(0.0);
-                    let max: f64 = parts[2].trim().parse().unwrap_or(255.0);
-                    let val = match c {
-                        0 => self.current_pixel.0,
-                        1 => self.current_pixel.1,
-                        2 => self.current_pixel.2,
-                        3 => self.current_pixel.3,
-                        _ => 0,
-                    };
-                    Ok((val as f64).clamp(min, max))
-                } else { Ok(0.0) }
-            }
-            
-            // Handle scl(val, min, max) - scale to 0-255
-            expr if expr.starts_with("scl(") && expr.ends_with(')') => {
-                let inner = &expr[4..expr.len()-1];
-                let parts: Vec<&str> = inner.split(',').collect();
-                if parts.len() >= 3 {
-                    let val: f64 = parts[0].trim().parse().unwrap_or(0.0);
-                    let min: f64 = parts[1].trim().parse().unwrap_or(0.0);
-                    let max: f64 = parts[2].trim().split(',').next().unwrap_or("255").parse().unwrap_or(255.0);
-                    Ok(val * (max - min) / 255.0 + min)
-                } else { Ok(0.0) }
-            }
-            
-            // Handle conditional: (condition)?true:false
-            expr if expr.contains(")?") && expr.contains(':') => {
-                self.eval_ternary(expr)
             }
             
             // Handle addition/subtraction
@@ -256,23 +217,197 @@ impl FfxVm {
         }
     }
     
-    fn eval_ternary(&mut self, expr: &str) -> crate::Result<f64> {
-        // Parse (condition)?true:false
-        let cond_end = expr.find(')').ok_or_else(|| crate::Error::Decode("Invalid ternary expression".to_string()))?;
-        let condition = &expr[1..cond_end];
-        
-        let rest = &expr[cond_end+1..];
-        let sep = rest.find(':').ok_or_else(|| crate::Error::Decode("Invalid ternary expression".to_string()))?;
-        let true_expr = &rest[1..sep];
-        let false_expr = &rest[sep+1..];
-        
-        let cond_val = self.eval_expr(condition)?;
-        
-        if cond_val != 0.0 {
-            self.eval_expr(true_expr)
-        } else {
-            self.eval_expr(false_expr)
+    #[allow(clippy::collapsible_if, clippy::manual_strip)]
+    fn try_functions(&mut self, expr: &str) -> Option<crate::Result<f64>> {
+        // Handle rad() - degrees to radians
+        if let Some(inner) = expr.strip_prefix("rad(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let angle: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(angle * PI / 180.0));
+            }
         }
+        
+        // Handle deg() - radians to degrees
+        if let Some(inner) = expr.strip_prefix("deg(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let angle: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(angle * 180.0 / PI));
+            }
+        }
+        
+        // Handle get(n) - get control value
+        if let Some(inner) = expr.strip_prefix("get(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let n: usize = stripped.trim().parse().unwrap_or(0);
+                return Some(Ok(self.controls.get(n).copied().unwrap_or(0) as f64));
+            }
+        }
+        
+        // Handle put(val, channel) - put value in channel
+        if let Some(inner) = expr.strip_prefix("put(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let parts: Vec<&str> = content.split(',').collect();
+                if parts.len() == 2 {
+                    let val: f64 = parts[0].trim().parse().unwrap_or(0.0);
+                    let _: usize = parts[1].trim().parse().unwrap_or(0);
+                    // This is a placeholder - put affects output not return value
+                    return Some(Ok(val));
+                }
+            }
+        }
+        
+        // Handle val(c, min, max) - value clamped to range
+        if let Some(inner) = expr.strip_prefix("val(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let parts: Vec<&str> = content.split(',').collect();
+                if parts.len() == 3 {
+                    let c: usize = parts[0].trim().parse().unwrap_or(0);
+                    let min: f64 = parts[1].trim().parse().unwrap_or(0.0);
+                    let max: f64 = parts[2].trim().parse().unwrap_or(255.0);
+                    let pixel_val = match c {
+                        0 => self.current_pixel.0,
+                        1 => self.current_pixel.1,
+                        2 => self.current_pixel.2,
+                        3 => self.current_pixel.3,
+                        _ => 0,
+                    };
+                    return Some(Ok((pixel_val as f64).clamp(min, max)));
+                }
+            }
+        }
+        
+        // Handle scl(val, min, max) - scale to 0-255
+        if let Some(inner) = expr.strip_prefix("scl(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let parts: Vec<&str> = content.split(',').collect();
+                if parts.len() >= 3 {
+                    let val: f64 = parts[0].trim().parse().unwrap_or(0.0);
+                    let min: f64 = parts[1].trim().parse().unwrap_or(0.0);
+                    let max: f64 = parts[2].trim().split(',').next().unwrap_or("255").parse().unwrap_or(255.0);
+                    return Some(Ok(val * (max - min) / 255.0 + min));
+                }
+            }
+        }
+        
+        // Handle ctl(n) - control value
+        if let Some(inner) = expr.strip_prefix("ctl(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let n: usize = stripped.trim().parse().unwrap_or(0);
+                return Some(Ok(self.controls.get(n).copied().unwrap_or(0) as f64));
+            }
+        }
+        
+        // Handle min() - minimum
+        if let Some(inner) = expr.strip_prefix("min(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let args: Vec<&str> = content.split(',').collect();
+                if args.len() == 2 {
+                    let a: f64 = args[0].trim().parse().unwrap_or(0.0);
+                    let b: f64 = args[1].trim().parse().unwrap_or(0.0);
+                    return Some(Ok(a.min(b)));
+                }
+            }
+        }
+        
+        // Handle max() - maximum
+        if let Some(inner) = expr.strip_prefix("max(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let args: Vec<&str> = content.split(',').collect();
+                if args.len() == 2 {
+                    let a: f64 = args[0].trim().parse().unwrap_or(0.0);
+                    let b: f64 = args[1].trim().parse().unwrap_or(0.0);
+                    return Some(Ok(a.max(b)));
+                }
+            }
+        }
+        
+        // Handle hmin() - histogram minimum
+        if let Some(inner) = expr.strip_prefix("hmin(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let c: usize = stripped.trim().parse().unwrap_or(0);
+                let val = match c {
+                    0 => self.current_pixel.0 as f64,
+                    1 => self.current_pixel.1 as f64,
+                    2 => self.current_pixel.2 as f64,
+                    _ => 0.0,
+                };
+                return Some(Ok(val));
+            }
+        }
+        
+        // Handle hmax() - histogram maximum
+        if let Some(inner) = expr.strip_prefix("hmax(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let c: usize = stripped.trim().parse().unwrap_or(0);
+                let val = match c {
+                    0 => self.current_pixel.0 as f64,
+                    1 => self.current_pixel.1 as f64,
+                    2 => self.current_pixel.2 as f64,
+                    _ => 0.0,
+                };
+                return Some(Ok(val));
+            }
+        }
+        
+        // Handle mix(val1, val2, ratio) - interpolate between two values
+        if let Some(inner) = expr.strip_prefix("mix(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let args: Vec<&str> = content.split(',').collect();
+                if args.len() == 3 {
+                    let v1: f64 = args[0].trim().parse().unwrap_or(0.0);
+                    let v2: f64 = args[1].trim().parse().unwrap_or(0.0);
+                    let ratio: f64 = args[2].trim().parse().unwrap_or(0.5);
+                    let ratio = ratio.clamp(0.0, 1.0);
+                    return Some(Ok(v1 * (1.0 - ratio) + v2 * ratio));
+                }
+            }
+        }
+        
+        // Handle colorspace(n) - color space conversion
+        if let Some(inner) = expr.strip_prefix("colorspace(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let cspace: usize = stripped.trim().parse().unwrap_or(0);
+                // Placeholder - actual conversion would need more context
+                let (r, _g, b) = (self.current_pixel.0 as f64, self.current_pixel.1 as f64, self.current_pixel.2 as f64);
+                return Some(Ok(match cspace {
+                    1 => (r + self.current_pixel.1 as f64 + b) / 3.0, // grayscale
+                    _ => r,
+                }));
+            }
+        }
+        
+        // Handle ternary: (condition)?true:false
+        if let Some(inner) = expr.strip_prefix("(") {
+            if let Some(q_pos) = inner.find(")?'") {
+                let condition = &inner[..q_pos];
+                let rest = &inner[q_pos + 2..];
+                if let Some(colon_pos) = rest.find(':') {
+                    let true_expr = &rest[..colon_pos];
+                    let false_expr = &rest[colon_pos + 1..];
+                    let cond_val = match self.eval_expr(condition) { Ok(v) => v, Err(_) => return None };
+                    return if cond_val != 0.0 {
+                        Some(self.eval_expr(true_expr))
+                    } else {
+                        Some(self.eval_expr(false_expr))
+                    };
+                }
+            }
+        }
+        
+        None
+    }
+    
+    #[allow(dead_code)]
+    fn next_random(&mut self) -> f64 {
+        // Simple LCG random number generator
+        self.rand_state = self.rand_state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.rand_state as f64 / u64::MAX as f64) * 255.0
     }
 }
 
