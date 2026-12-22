@@ -6768,27 +6768,42 @@ impl ViewerApp {
                     ui.add(egui::Slider::new(&mut params.levels, 1..=255).text("Levels"));
                     ui.add(egui::Slider::new(&mut params.mode, 0..=16).text("Mode"));
                     if name == "Filter Factory" {
+                        ui.label("Filter Factory - Native R/G/B/A Expression Editor");
+                        ui.separator();
                         ui.label("R/G/B/A expressions (one per line or semicolon-separated):");
                         let mut script = params.script.clone().unwrap_or_default();
-                        if ui
-                            .add(
-                                egui::TextEdit::multiline(&mut script)
-                                    .code_editor()
-                                    .desired_rows(6)
-                                    .desired_width(f32::INFINITY),
-                            )
-                            .changed()
-                        {
-                            params.script = Some(script);
-                        }
-                        ui.label("Filter Factory controls");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut script)
+                                .code_editor()
+                                .desired_rows(6)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.separator();
+                        ui.label("Example Templates:");
+                        ui.horizontal(|ui| {
+                            if ui.button("R:255-r").clicked() {
+                                script = "R: 255-r; G: g-50; B: b+30; A: a".to_string();
+                            }
+                            if ui.button("Grayscale").clicked() {
+                                script = "R: (r+g+b)/3; G: (r+g+b)/3; B: (r+g+b)/3; A: a".to_string();
+                            }
+                            if ui.button("Brightness").clicked() {
+                                script = "R: r+ctl(0); G: g+ctl(0); B: b+ctl(0); A: a".to_string();
+                            }
+                            if ui.button("Invert").clicked() {
+                                script = "R: 255-r; G: 255-g; B: 255-b; A: a".to_string();
+                            }
+                        });
+                        ui.separator();
+                        ui.label("Filter Factory controls (ctl(0)-ctl(7))");
                         for (index, control) in params.controls.iter_mut().enumerate() {
                             ui.add(
                                 egui::Slider::new(control, -255..=255)
-                                    .text(format!("Control {index}")),
+                                    .text(format!("ctl({})", index)),
                             );
                         }
-                        ui.add(egui::DragValue::new(&mut params.seed).prefix("Random seed "));
+                        ui.add(egui::DragValue::new(&mut params.seed).prefix("Random seed: "));
+                        ui.label("Click 'Help' button for expression reference");
                     }
                     ui.horizontal(|ui| {
                         if ui.button("Save Configuration").clicked() {
