@@ -434,13 +434,12 @@ impl Plugin for FilterFactoryPlugin {
     }
 
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
-        let Some(script) = params
-            .script
-            .as_deref()
-            .filter(|script| !script.trim().is_empty())
-        else {
-            return Ok(image.clone());
-        };
+        let script = params.script.as_deref().unwrap_or("");
+        if script.trim().is_empty() {
+            return Err(Error::Unsupported(
+                "Filter Factory requires a script. Click \"Configure…\" in the Plugins menu to set up the expression.".to_string(),
+            ));
+        }
 
         let mut vm = FilterFactoryVM::from_script(script)
             .map_err(|error| Error::Invalid(error.to_string()))?;
@@ -572,11 +571,8 @@ mod tests {
         let output = FilterFactoryPlugin.apply(&img, &params).unwrap();
         assert_eq!(output.as_rgba(), &[245, 70, 20, 40]);
         assert_eq!(output.dpi(), Some((300, 300)));
-        assert_eq!(
-            FilterFactoryPlugin
-                .apply(&img, &Default::default())
-                .unwrap(),
-            img
-        );
+        let result = FilterFactoryPlugin.apply(&img, &Default::default());
+        assert!(result.is_err());
+        assert!(matches!(result, Err(Error::Unsupported(_))));
     }
 }
