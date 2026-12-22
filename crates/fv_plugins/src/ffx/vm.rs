@@ -152,6 +152,13 @@ impl FfxVm {
                 // Pixel value (like i)
                 Ok((self.current_pixel.0 as f64 + self.current_pixel.1 as f64 + self.current_pixel.2 as f64) / 3.0)
             }
+            "C" => Ok(self.current_pixel.0 as f64), // Cyan/Red
+            "M" => Ok(self.current_pixel.1 as f64), // Magenta/Green
+            "Z" => Ok(self.current_pixel.2 as f64), // Yellow/Blue (Z is alternative for B)
+            "S" => Ok(0.0), // Saturation placeholder
+            "V" => Ok([self.current_pixel.0, self.current_pixel.1, self.current_pixel.2].iter().copied().max().unwrap_or(0) as f64), // Value
+            "L" => Ok((self.current_pixel.0 as f64 + self.current_pixel.1 as f64 + self.current_pixel.2 as f64) / 3.0), // Lightness
+            
             "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
                 Ok(expr.parse().unwrap_or(0.0))
             }
@@ -164,7 +171,6 @@ impl FfxVm {
                 Ok(self.eval_expr(left)? + self.eval_expr(right)?)
             }
             expr if expr.contains('-') => {
-                // Check if it's a negative number or subtraction
                 let first_char = expr.chars().next().unwrap_or('0');
                 if first_char == '-' {
                     // It's a negative number
@@ -251,7 +257,6 @@ impl FfxVm {
                 if parts.len() == 2 {
                     let val: f64 = parts[0].trim().parse().unwrap_or(0.0);
                     let _: usize = parts[1].trim().parse().unwrap_or(0);
-                    // This is a placeholder - put affects output not return value
                     return Some(Ok(val));
                 }
             }
@@ -373,41 +378,192 @@ impl FfxVm {
         if let Some(inner) = expr.strip_prefix("colorspace(") {
             if let Some(stripped) = inner.strip_suffix(')') {
                 let cspace: usize = stripped.trim().parse().unwrap_or(0);
-                // Placeholder - actual conversion would need more context
-                let (r, _g, b) = (self.current_pixel.0 as f64, self.current_pixel.1 as f64, self.current_pixel.2 as f64);
+                let r = self.current_pixel.0 as f64;
+                let g = self.current_pixel.1 as f64;
+                let b = self.current_pixel.2 as f64;
                 return Some(Ok(match cspace {
-                    1 => (r + self.current_pixel.1 as f64 + b) / 3.0, // grayscale
+                    0 => r, // same colorspace
+                    1 => (r + g + b) / 3.0, // grayscale
+                    2 => 0.299 * r + 0.587 * g + 0.114 * b, // luma
+                    3 => r.max(g).max(b), // max
+                    4 => r.min(g).min(b), // min
                     _ => r,
                 }));
             }
         }
         
+        // Handle atan2(y, x) - arctangent
+        if let Some(inner) = expr.strip_prefix("atan2(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let args: Vec<&str> = content.split(',').collect();
+                if args.len() == 2 {
+                    let y: f64 = args[0].trim().parse().unwrap_or(0.0);
+                    let x: f64 = args[1].trim().parse().unwrap_or(1.0);
+                    return Some(Ok(y.atan2(x)));
+                }
+            }
+        }
+        
+        // Handle pow(base, exp) - power
+        if let Some(inner) = expr.strip_prefix("pow(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let content = stripped;
+                let args: Vec<&str> = content.split(',').collect();
+                if args.len() == 2 {
+                    let base: f64 = args[0].trim().parse().unwrap_or(0.0);
+                    let exp: f64 = args[1].trim().parse().unwrap_or(0.0);
+                    return Some(Ok(base.powf(exp)));
+                }
+            }
+        }
+        
+        // Handle sqrt() - square root
+        if let Some(inner) = expr.strip_prefix("sqrt(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.max(0.0).sqrt()));
+            }
+        }
+        
+        // Handle abs() - absolute value
+        if let Some(inner) = expr.strip_prefix("abs(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.abs()));
+            }
+        }
+        
+        // Handle rnd() - random value 0-255
+        if let Some(inner) = expr.strip_prefix("rnd(") {
+            if let Some(_stripped) = inner.strip_suffix(')') {
+                let rand_val = self.rand_state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                self.rand_state = rand_val;
+                return Some(Ok((rand_val as f64 / u64::MAX as f64) * 255.0));
+            }
+        }
+        
+        // Handle sgn() - sign
+        if let Some(inner) = expr.strip_prefix("sgn(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.signum()));
+            }
+        }
+        
+        // Handle sin(), cos(), tan() - trigonometric
+        if let Some(inner) = expr.strip_prefix("sin(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let angle: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(angle.sin()));
+            }
+        }
+        if let Some(inner) = expr.strip_prefix("cos(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let angle: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(angle.cos()));
+            }
+        }
+        if let Some(inner) = expr.strip_prefix("tan(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let angle: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(angle.tan()));
+            }
+        }
+        
+        // Handle log() - natural logarithm
+        if let Some(inner) = expr.strip_prefix("log(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(1.0);
+                return Some(Ok(val.max(0.001).ln()));
+            }
+        }
+        
+        // Handle exp() - exponential
+        if let Some(inner) = expr.strip_prefix("exp(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.exp()));
+            }
+        }
+        
+        // Handle round, floor, ceil
+        if let Some(inner) = expr.strip_prefix("round(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.round()));
+            }
+        }
+        if let Some(inner) = expr.strip_prefix("floor(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.floor()));
+            }
+        }
+        if let Some(inner) = expr.strip_prefix("ceil(") {
+            if let Some(stripped) = inner.strip_suffix(')') {
+                let val: f64 = stripped.trim().parse().unwrap_or(0.0);
+                return Some(Ok(val.ceil()));
+            }
+        }
+        
+        // Handle bit operations - & (and), | (or), ^ (xor), ~ (not)
+        // & operator
+        if expr.contains('&') && !expr.contains("'") {
+            let parts: Vec<&str> = expr.split('&').collect();
+            if parts.len() == 2 {
+                let a = self.eval_expr(parts[0]).ok()?;
+                let b = self.eval_expr(parts[1]).ok()?;
+                return Some(Ok((a as i32 & b as i32) as f64));
+            }
+        }
+        
+        // | operator
+        if expr.contains('|') && !expr.contains("'") {
+            let parts: Vec<&str> = expr.split('|').collect();
+            if parts.len() == 2 {
+                let a = self.eval_expr(parts[0]).ok()?;
+                let b = self.eval_expr(parts[1]).ok()?;
+                return Some(Ok((a as i32 | b as i32) as f64));
+            }
+        }
+        
+        // ^ operator (xor)
+        if expr.contains('^') && !expr.contains("'") {
+            let parts: Vec<&str> = expr.split('^').collect();
+            if parts.len() == 2 {
+                let a = self.eval_expr(parts[0]).ok()?;
+                let b = self.eval_expr(parts[1]).ok()?;
+                return Some(Ok((a as i32 ^ b as i32) as f64));
+            }
+        }
+        
+        // ~ operator (not)
+        if expr.starts_with('~') {
+            let val = self.eval_expr(&expr[1..]).ok()?;
+            return Some(Ok((!(val as i32)) as f64));
+        }
+        
         // Handle ternary: (condition)?true:false
         if let Some(inner) = expr.strip_prefix("(") {
-            if let Some(q_pos) = inner.find(")?'") {
-                let condition = &inner[..q_pos];
-                let rest = &inner[q_pos + 2..];
-                if let Some(colon_pos) = rest.find(':') {
-                    let true_expr = &rest[..colon_pos];
-                    let false_expr = &rest[colon_pos + 1..];
-                    let cond_val = match self.eval_expr(condition) { Ok(v) => v, Err(_) => return None };
-                    return if cond_val != 0.0 {
-                        Some(self.eval_expr(true_expr))
-                    } else {
-                        Some(self.eval_expr(false_expr))
-                    };
+            if let Some(q_pos) = inner.find('?') {
+                if let Some(rest) = inner.get(q_pos + 1..) {
+                    if let Some(colon_pos) = rest.find(':') {
+                        let condition = &inner[..q_pos];
+                        let true_expr = &rest[..colon_pos];
+                        let false_expr = &rest[colon_pos + 1..];
+                        let cond_val = self.eval_expr(condition).ok()?;
+                        return if cond_val != 0.0 {
+                            Some(self.eval_expr(true_expr))
+                        } else {
+                            Some(self.eval_expr(false_expr))
+                        };
+                    }
                 }
             }
         }
         
         None
-    }
-    
-    #[allow(dead_code)]
-    fn next_random(&mut self) -> f64 {
-        // Simple LCG random number generator
-        self.rand_state = self.rand_state.wrapping_mul(6364136223846793005).wrapping_add(1);
-        (self.rand_state as f64 / u64::MAX as f64) * 255.0
     }
 }
 
