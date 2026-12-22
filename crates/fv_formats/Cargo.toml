@@ -11,11 +11,13 @@ crate-type = ["rlib", "cdylib"]
 legacy-export = []
 mrsid = ["fv_plugin_api/mrsid"]
 ecw = ["fv_plugin_api/ecw"]
+dwg = ["dep:cadx-dwg"]
 
 [dependencies]
 fv_core.workspace = true
 fv_plugin_api.workspace = true
 ecw2tiff = { git = "https://github.com/itamarwe/ecw2tiff.git", default-features = false }
+cadx-dwg = { version = "0.1.0-rc.1", default-features = false, optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"
