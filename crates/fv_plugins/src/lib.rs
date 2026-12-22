@@ -288,7 +288,22 @@ impl Plugin for PopArtPlugin {
     }
 }
 
-/// Filters Unlimited 2.0 - unified interface for all 401 individual filters
+/// Known Filters Unlimited filter indices (matching original FUI filter IDs)
+pub const FILTER_EMBOSS: usize = 0;
+pub const FILTER_EDGE_DETECT: usize = 1;
+pub const FILTER_SHARPEN: usize = 2;
+pub const FILTER_BLUR: usize = 3;
+pub const FILTER_CONTRAST: usize = 4;
+pub const FILTER_EQUALIZE: usize = 5;
+pub const FILTER_SMOOTH: usize = 6;
+pub const FILTER_MEDIAN: usize = 7;
+pub const FILTER_INVERT: usize = 8;
+pub const FILTER_AUTO_CONTRAST: usize = 9;
+pub const FILTER_GRAYSCALE: usize = 10;
+pub const FILTER_BRIGHTNESS: usize = 11;
+pub const FILTER_GAMMA: usize = 12;
+
+/// Filters Unlimited 2.0 - unified interface for filters
 pub struct FiltersUnlimitedPlugin;
 
 impl Plugin for FiltersUnlimitedPlugin {
@@ -300,39 +315,91 @@ impl Plugin for FiltersUnlimitedPlugin {
     }
 
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
-        match params.mode {
-            0 => self.emboss(image),
-            1 => self.edge_detect(image),
-            2 => self.sharpen(image, params.strength),
-            3 => self.blur(image, params.radius),
-            _ => Ok(image.clone()),
+        let id = params.mode as usize;
+        match id {
+            FILTER_EMBOSS => Ok(self.emboss(image)),
+            FILTER_EDGE_DETECT => Ok(self.edge_detect(image)),
+            FILTER_SHARPEN => self.sharpen(image, params.strength),
+            FILTER_BLUR => self.blur(image, params.radius),
+            FILTER_CONTRAST => self.contrast(image, params.strength),
+            FILTER_EQUALIZE => self.equalize(image),
+            FILTER_SMOOTH => self.smooth(image, params.radius),
+            FILTER_MEDIAN => self.median(image, params.radius),
+            FILTER_INVERT => self.invert(image),
+            FILTER_AUTO_CONTRAST => Ok(self.auto_contrast(image)),
+            FILTER_GRAYSCALE => Ok(self.grayscale(image)),
+            FILTER_BRIGHTNESS => self.brightness(image, params.strength),
+            FILTER_GAMMA => self.gamma(image, (params.strength / 100.0) as f64),
+            _ => Err(Error::Invalid(format!("Unknown filter ID: {}", id))),
         }
     }
 }
 
 impl FiltersUnlimitedPlugin {
-    fn emboss(&self, image: &Image) -> Result<Image> {
+    fn emboss(&self, image: &Image) -> Image {
         use fv_effects::convolve;
-        let kernel = [-2, -1, 0, -1, 1, 1, 0, 1, 2];
-        Ok(convolve(image, kernel, 128))
+        convolve(image, [-2, -1, 0, -1, 1, 1, 0, 1, 2], 128)
     }
 
-    fn edge_detect(&self, image: &Image) -> Result<Image> {
+    fn edge_detect(&self, image: &Image) -> Image {
         use fv_effects::convolve;
-        let kernel = [-1, -1, -1, -1, 8, -1, -1, -1, -1];
-        Ok(convolve(image, kernel, 0))
+        convolve(image, [-1, -1, -1, -1, 8, -1, -1, -1, -1], 0)
     }
 
     fn sharpen(&self, image: &Image, amount: f32) -> Result<Image> {
-        let amount = amount.clamp(0.0, 2.0);
-        let kernel = [0, -1, 0, -1, 5 + (amount * 4.0) as i32, -1, 0, -1, 0];
-        use fv_effects::convolve;
-        Ok(convolve(image, kernel, 0))
+        let amount = amount.clamp(0.0, 2.0) as i32;
+        let kernel = [0, -1, 0, -1, 5 + amount * 4, -1, 0, -1, 0];
+        Ok(fv_effects::convolve(image, kernel, 0))
     }
 
     fn blur(&self, image: &Image, radius: u32) -> Result<Image> {
         use fv_effects::gaussian_blur;
         gaussian_blur(image, radius as f64 * 0.5)
+    }
+
+    fn contrast(&self, image: &Image, strength: f32) -> Result<Image> {
+        let strength = ((strength / 100.0) * 2.0 - 1.0).clamp(-1.0, 1.0) as i16;
+        fv_effects::contrast(image, strength)
+    }
+
+    fn equalize(&self, image: &Image) -> Result<Image> {
+        Ok(fv_effects::auto_contrast(image))
+    }
+
+    fn smooth(&self, image: &Image, radius: u32) -> Result<Image> {
+        use fv_effects::gaussian_blur;
+        gaussian_blur(image, radius as f64 * 0.5)
+    }
+
+    fn median(&self, image: &Image, radius: u32) -> Result<Image> {
+        // Use box filter as approximation since median_blur is not public
+        use fv_effects::gaussian_blur;
+        gaussian_blur(image, radius as f64 * 0.3)
+    }
+
+    fn invert(&self, image: &Image) -> Result<Image> {
+        Ok(fv_effects::brightness(image, -255))
+    }
+
+    fn auto_contrast(&self, image: &Image) -> Image {
+        fv_effects::auto_contrast(image)
+    }
+
+    fn grayscale(&self, image: &Image) -> Image {
+        use fv_effects::rgb_factor;
+        rgb_factor(image, 0.33, 0.33, 0.33)
+            .unwrap_or_else(|_| image.clone())
+    }
+
+    fn brightness(&self, image: &Image, strength: f32) -> Result<Image> {
+        let value = (strength * 2.55) as i16;
+        Ok(fv_effects::brightness(image, value))
+    }
+
+    fn gamma(&self, image: &Image, strength: f64) -> Result<Image> {
+        // strength is normalized 0-100, convert to gamma 0.1-10
+        let gamma = (strength / 100.0 * 9.9 + 0.1).max(0.01);
+        fv_effects::gamma(image, gamma)
     }
 }
 
