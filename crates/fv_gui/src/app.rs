@@ -6781,17 +6781,46 @@ impl ViewerApp {
                         ui.separator();
                         ui.label("Example Templates:");
                         ui.horizontal(|ui| {
-                            if ui.button("R:255-r").clicked() {
-                                script = "R: 255-r; G: g-50; B: b+30; A: a".to_string();
-                            }
-                            if ui.button("Grayscale").clicked() {
-                                script = "R: (r+g+b)/3; G: (r+g+b)/3; B: (r+g+b)/3; A: a".to_string();
+                            if ui.button("Invert").clicked() {
+                                script = "R: 255-r; G: 255-g; B: 255-b; A: a".to_string();
                             }
                             if ui.button("Brightness").clicked() {
                                 script = "R: r+ctl(0); G: g+ctl(0); B: b+ctl(0); A: a".to_string();
                             }
-                            if ui.button("Invert").clicked() {
-                                script = "R: 255-r; G: 255-g; B: 255-b; A: a".to_string();
+                            if ui.button("Grayscale").clicked() {
+                                script = "R: (r+g+b)/3; G: (r+g+b)/3; B: (r+g+b)/3; A: a".to_string();
+                            }
+                        });
+                        ui.separator();
+                        ui.label("More Templates:");
+                        ui.horizontal(|ui| {
+                            if ui.button("Contrast").clicked() {
+                                script = "R: ctl(1)*(r/ctl(1)-128)+128; G: ctl(1)*(g/ctl(1)-128)+128; B: ctl(1)*(b/ctl(1)-128)+128; A: a".to_string();
+                            }
+                            if ui.button("Saturation").clicked() {
+                                script = "R: r+ctl(0); G: g+ctl(0); B: b+ctl(0); A: a".to_string();
+                            }
+                            if ui.button("Color Balance").clicked() {
+                                script = "R: r+ctl(0); G: g+ctl(1); B: b+ctl(2); A: a".to_string();
+                            }
+                            if ui.button("Levels").clicked() {
+                                script = "R: (r/ctl(0))*ctl(4); G: (g/ctl(1))*ctl(5); B: (b/ctl(2))*ctl(6); A: a".to_string();
+                            }
+                        });
+                        ui.separator();
+                        ui.label("Filters Unlimited Templates:");
+                        ui.horizontal(|ui| {
+                            if ui.button("Average").clicked() {
+                                script = "R: (r+ctl(0)+g+ctl(1)+b+ctl(2))/3+ctl(3); G: (r+ctl(0)+g+ctl(1)+b+ctl(2))/3+ctl(4); B: (r+ctl(0)+g+ctl(1)+b+ctl(2))/3+ctl(5); A: a".to_string();
+                            }
+                            if ui.button("Add Noise").clicked() {
+                                script = "R: r+rnd(); G: g+rnd(); B: b+rnd(); A: a".to_string();
+                            }
+                            if ui.button("Blur").clicked() {
+                                script = "R: (r+2*g+2*b+ctl(0))/5; G: (2*r+g+2*b+ctl(1))/5; B: (2*r+2*g+b+ctl(2))/5; A: a".to_string();
+                            }
+                            if ui.button("Edge Detect").clicked() {
+                                script = "R: abs(r-ctl(0)*2+g+b)/2; G: abs(r+g-ctl(1)*2+b)/2; B: abs(r+g+b-ctl(2)*2)/2; A: a".to_string();
                             }
                         });
                         ui.separator();
