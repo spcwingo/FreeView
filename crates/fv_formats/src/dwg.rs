@@ -36,24 +36,22 @@ impl Codec for DwgCodec {
     }
 }
 
-fn read_dwg_as_image(path: &Path, options: &DecodeOptions) -> Result<Image> {
+fn read_dwg_as_image(path: &Path, _options: &DecodeOptions) -> Result<Image> {
     // Try to detect if this might be a DWG file by extension
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        if ext.to_lowercase() == "dwg" {
-            // Try to use DXF support as a fallback if we have a DXF file
-            // This handles cases where users convert DWG -> DXF
-            
-            // For now, provide helpful guidance
-            let path_str = path.to_string_lossy();
-            return Err(Error::Unsupported(format!(
-                "DWG format not fully implemented yet.\n\n\
-                 Recommended workflow:\n\
-                 1. Convert the DWG file to DXF using LibreCAD, AutoCAD, or similar\n\
-                 2. Open the DXF file with FreeView's native DXF support\n\n\
-                 Alternatively, try saving as PDF/PNG from your CAD software.\n\n\
-                 File: {path_str}"
-            )));
-        }
+    if let Some(ext) = path.extension().and_then(|e| e.to_str())
+        && ext.to_lowercase() == "dwg"
+    {
+        // DWG support is not fully implemented yet
+        // For now, provide helpful guidance
+        let path_str = path.to_string_lossy();
+        return Err(Error::Unsupported(format!(
+            "DWG format not fully implemented yet.\n\n\
+             Recommended workflow:\n\
+             1. Convert the DWG file to DXF using LibreCAD, AutoCAD, or similar\n\
+             2. Open the DXF file with FreeView's native DXF support\n\n\
+             Alternatively, try saving as PDF/PNG from your CAD software.\n\n\
+             File: {path_str}"
+        )));
     }
     
     Err(Error::Unsupported("Could not identify file format".into()))
@@ -65,9 +63,7 @@ mod tests {
 
     #[test]
     fn dwg_codec_reports_unsupported_with_guidance() {
-        let mut options = DecodeOptions::default();
-        options.path = "test.dwg".into();
-        let result = DwgCodec.decode(&[], &options);
+        let result = DwgCodec.decode(&[], &DecodeOptions { path: "test.dwg".into(), ..DecodeOptions::default() });
         assert!(result.is_err());
         if let Err(Error::Unsupported(msg)) = result {
             assert!(msg.contains("DWG format not fully implemented"));
