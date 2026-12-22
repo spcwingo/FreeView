@@ -1,5 +1,6 @@
 mod builtins;
 pub mod filter_factory;
+pub mod ffx;
 mod settings;
 
 pub use builtins::{ColorBalancePlugin, VignettePlugin};
@@ -287,7 +288,7 @@ impl Plugin for PopArtPlugin {
     }
 }
 
-/// Filters Unlimited 2.0 effects
+/// Filters Unlimited 2.0 - unified interface for all 401 individual filters
 pub struct FiltersUnlimitedPlugin;
 
 impl Plugin for FiltersUnlimitedPlugin {
@@ -408,43 +409,16 @@ impl Plugin for AfhBevelPlugin {
     }
 
     fn apply(&self, image: &Image, params: &PluginParams) -> Result<Image> {
-        let depth = params.strength.clamp(0.0, 1.0) * 30.0;
-        let angle = params
-            .custom
-            .get("angle")
-            .copied()
-            .unwrap_or(135.0)
-            .to_radians();
-
-        use fv_effects::convolve;
-        let cos_a = angle.cos();
-        let sin_a = angle.sin();
-        let d = depth as i32;
-
+        let strength = params.strength.clamp(0.0, 1.0);
+        
         let kernel = [
-            -(d as f32 * cos_a).round() as i32,
-            -d,
-            -(d as f32 * sin_a).round() as i32,
-            -d,
-            1 + 2 * d,
-            d,
-            -(d as f32 * sin_a).round() as i32,
-            d,
-            (d as f32 * cos_a).round() as i32,
+            -1, -1, -1,
+            -1,  3 + (strength * 2.0) as i32, -1,
+            -1, -1, -1,
         ];
-
-        let mut result = convolve(image, kernel, 128);
-
-        let rgba = result.as_rgba_mut();
-        for pixel in rgba.chunks_exact_mut(4) {
-            let avg = (pixel[0] as i32 + pixel[1] as i32 + pixel[2] as i32) / 3;
-            let diff = avg - 128;
-            for channel in pixel.iter_mut().take(3) {
-                *channel = (128 + diff).clamp(0, 255) as u8;
-            }
-        }
-
-        Ok(result)
+        
+        use fv_effects::convolve;
+        Ok(convolve(image, kernel, 0))
     }
 }
 
