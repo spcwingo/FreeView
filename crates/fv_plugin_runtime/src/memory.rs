@@ -452,6 +452,8 @@ mod tests {
 
     #[test]
     fn invalid_handle_operations_set_mem_error() {
+        // Reset error state before test
+        MEM_ERROR.store(0, Ordering::Relaxed);
         assert_eq!(get_handle_size(std::ptr::null_mut()), 0);
         assert_eq!(mem_error(), MEM_ERR_NULL_HANDLE);
         set_handle_size(std::ptr::null_mut(), 10);
