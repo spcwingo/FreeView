@@ -2498,6 +2498,7 @@ dependencies = [
  "fv_core",
  "fv_effects",
  "fv_plugin_api",
+ "lazy_static",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

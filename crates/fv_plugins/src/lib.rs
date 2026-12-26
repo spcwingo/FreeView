@@ -4,6 +4,7 @@ pub mod ffx;
 mod settings;
 
 pub use builtins::{ColorBalancePlugin, VignettePlugin};
+pub mod filter_unlimited;
 pub use filter_factory::{FilterFactoryError, FilterFactoryVM};
 pub use settings::{PluginManager, PluginSettings, PluginSettingsStore, PluginStatus};
 
@@ -606,7 +607,15 @@ impl Plugin for FilterFactoryPlugin {
 
 /// Get the built-in plugin registry
 pub fn builtin_plugins() -> PluginRegistry {
-    PluginRegistry::default()
+    let mut registry = PluginRegistry::default();
+    registry.register(Box::new(HarrysFiltersPlugin));
+    registry.register(Box::new(PopArtPlugin));
+    registry.register(Box::new(FiltersUnlimitedPlugin));
+    registry.register(Box::new(ThreeDMakerPlugin));
+    registry.register(Box::new(AfhBevelPlugin));
+    registry.register(Box::new(PhotoAgingKit));
+    registry.register(Box::new(FilterFactoryPlugin));
+    registry
 }
 
 /// Load plugins from 8BF directory (optional, requires 8bf feature)
