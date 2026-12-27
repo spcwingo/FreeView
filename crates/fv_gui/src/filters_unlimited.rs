@@ -11,13 +11,12 @@ use eframe::egui;
 pub const FILTER_CATEGORIES: &[&str] = &[
     "Blur",
     "Sharpen",
-    "Color",
+    "ColorCorrection",
     "Channel",
     "Artistic",
     "Special",
     "Distortion",
-    "Retouch",
-    "Effects",
+    "Aging",
 ];
 
 /// Filter information matching Filters Unlimited 2.0 filter database
