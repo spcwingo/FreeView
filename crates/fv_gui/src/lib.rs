@@ -8,6 +8,7 @@ mod selection;
 mod slideshow;
 mod thumbnails;
 mod zoom;
+mod filters_unlimited;
 
 pub use app::{Command, ViewerApp};
 pub use batch::{BatchFormat, BatchOperation};
@@ -20,6 +21,31 @@ pub use filter_factory::{
 };
 use std::path::PathBuf;
 pub use thumbnails::run_thumbnail_browser;
+pub use filters_unlimited::FilterInfo;
+pub use filters_unlimited::FiltersUnlimitedState;
+
+/// Get all filter info for Filters Unlimited
+pub fn get_all_filters() -> Vec<FilterInfo> {
+    fv_plugins::filter_unlimited::all_filters()
+        .iter()
+        .map(|f| FilterInfo {
+            id: f.id,
+            name: f.name.clone(),
+            category: format!("{:?}", f.category),
+            params: f.params.clone(),
+        })
+        .collect()
+}
+
+pub fn get_filter_by_id(id: u32) -> Option<FilterInfo> {
+    fv_plugins::filter_unlimited::filter_by_id(id).map(|f| FilterInfo {
+        id: f.id,
+        name: f.name.clone(),
+        category: format!("{:?}", f.category),
+        params: f.params.clone(),
+    })
+}
+
 
 #[derive(Debug, Clone, Copy)]
 pub enum Dimension {

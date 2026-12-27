@@ -12,6 +12,7 @@ use fv_paint::TextStyle;
 use fv_plugins::{PluginManager as NativePluginManager, PluginParams};
 use fv_scan::ScanEnumerationState;
 use fv_settings::{Language, RenderingIntent, Settings, UiTheme, global_settings};
+use crate::filters_unlimited::FiltersUnlimitedState;
 use rfd::FileDialog;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -570,6 +571,7 @@ pub struct ViewerApp {
     metadata_icc_cache: Option<Option<Vec<u8>>>,
     metadata_icc_error: Option<String>,
     show_plugin_manager: bool,
+    show_filters_unlimited: FiltersUnlimitedState,
     plugin_configuration: Option<String>,
     plugin_params_draft: PluginParams,
     adjust_brightness: i16,
@@ -6861,6 +6863,42 @@ impl ViewerApp {
         }
     }
 
+    fn show_filters_unlimited_dialog(&mut self, ctx: &Context) {
+        if !self.show_filters_unlimited.show_dialog {
+            return;
+        }
+        let mut close = false;
+        let show_close = crate::filters_unlimited::show_filters_unlimited_dialog(ctx, &mut self.show_filters_unlimited);
+        if show_close {
+            self.show_filters_unlimited.close();
+            close = true;
+        }
+
+        // Apply filter if dialog is closed with Apply/OK
+        if close && self.show_filters_unlimited.selected_filter.is_some()
+            && let (Some(image), Some(filter_id)) = (self.image.clone(), self.show_filters_unlimited.selected_filter) {
+                let mut params_map = std::collections::HashMap::new();
+                for (name, value) in &self.show_filters_unlimited.params {
+                    params_map.insert(name.clone(), *value);
+                }
+                match fv_plugins::filter_unlimited::apply_filter(
+                    &image,
+                    filter_id,
+                    &params_map,
+                ) {
+                    Ok(result) => {
+                        self.set_image(ctx, result);
+                        self.modified = true;
+                        self.status = format!("Filter {} applied", filter_id);
+                        self.push_history(ctx);
+                    }
+                    Err(error) => {
+                        self.error = Some(format!("Filter error: {error}"));
+                    }
+                }
+            }
+    }
+
     fn show_error(&mut self, ctx: &Context) {
         if let Some(error) = self.error.clone() {
             egui::Window::new("Error")
@@ -7516,7 +7554,11 @@ impl ViewerApp {
                         let enabled = has_image && status.enabled;
                         ui.add_enabled_ui(enabled, |ui| {
                             if ui.button(&status.name).clicked() {
-                                if let Some(image) = self.image.clone() {
+                                if status.name == "Filters Unlimited" {
+                                    // Show dialog instead of applying immediately
+                                    self.show_filters_unlimited.open_dialog();
+                                    ui.close();
+                                } else if let Some(image) = self.image.clone() {
                                     match self.plugin_manager.apply(&status.name, &image) {
                                         Ok(result) => {
                                             self.set_image(ui.ctx(), result);
@@ -8438,6 +8480,7 @@ impl ViewerApp {
         self.show_curves_dialog(ctx);
         self.show_exif_metadata_dialog(ctx);
         self.show_plugin_manager_dialog(ctx);
+        self.show_filters_unlimited_dialog(ctx);
         self.show_burn_dialog(ctx);
         self.poll_scan_events(ctx);
         self.poll_scan_export_events(ctx);
@@ -8617,6 +8660,7 @@ impl Default for ViewerApp {
             metadata_icc_cache: None,
             metadata_icc_error: None,
             show_plugin_manager: false,
+        show_filters_unlimited: FiltersUnlimitedState::default(),
             plugin_configuration: None,
             plugin_params_draft: PluginParams::default(),
             adjust_brightness: 0,
